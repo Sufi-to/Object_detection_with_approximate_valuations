@@ -1,0 +1,291 @@
+"""
+Report generator worker.
+Aggregates results from all image processing tasks and generates
+the final credit scoring features report.
+"""
+import json
+import statistics
+from datetime import datetime
+from typing import List, Dict, Any, Set
+from collections import defaultdict
+from celery_app import celery_app
+from config import get_phone_tier_score
+
+@celery_app.task(bind=True)
+def generate_final_report(self, all_asset_records: List[List[Dict[str, Any]]], batch_id: str) -> Dict[str, Any]:
+    """
+    Generate the final analysis report from all processed images.
+    
+    Args:
+        all_asset_records: List of asset record lists from each image
+        batch_id: Unique identifier for this batch
+        
+    Returns:
+        Final JSON report with all calculated features
+    """
+    try:
+        # Update task state
+        self.update_state(state='PROGRESS', meta={'status': 'Consolidating data'})
+        
+        # Flatten all asset records into a single list
+        consolidated_assets = []
+        for image_assets in all_asset_records:
+            consolidated_assets.extend(image_assets)
+        
+        # Update task state
+        self.update_state(state='PROGRESS', meta={'status': 'Calculating features'})
+        
+        # Calculate all features
+        features = calculate_all_features(consolidated_assets)
+        
+        # Update task state
+        self.update_state(state='PROGRESS', meta={'status': 'Formatting report'})
+        
+        # Create the final report structure
+        final_report = {
+            "batch_id": batch_id,
+            "analysis_timestamp": datetime.utcnow().isoformat(),
+            "total_images_processed": len(all_asset_records),
+            "total_assets_detected": len(consolidated_assets),
+            
+            # Credit scoring features
+            "credit_features": features,
+            
+            # Raw asset data (optional, for debugging)
+            "raw_asset_data": consolidated_assets,
+            
+            # Summary statistics
+            "summary": {
+                "unique_asset_types": len(set(asset["asset_type"] for asset in consolidated_assets)),
+                "asset_categories_found": list(set(asset["asset_category"] for asset in consolidated_assets)),
+                "total_estimated_value": features["total_asset_value"],
+                "has_location_data": any(asset.get("gps_coordinates") for asset in consolidated_assets),
+                "devices_detected": list(set(filter(None, [asset.get("device_model") for asset in consolidated_assets]))),
+            }
+        }
+        
+        # Update task state
+        self.update_state(state='SUCCESS', meta={'status': 'Report generated', 'total_value': features["total_asset_value"]})
+        
+        return final_report
+    
+    except Exception as e:
+        # Update task state with error
+        self.update_state(
+            state='FAILURE',
+            meta={'status': 'Failed', 'error': str(e)}
+        )
+        raise e
+
+def calculate_all_features(assets: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Calculate all credit scoring features from consolidated asset data."""
+    
+    if not assets:
+        return get_empty_features()
+    
+    features = {}
+    
+    # 1. Total Asset Value
+    features["total_asset_value"] = sum(asset.get("estimated_value", 0) for asset in assets)
+    
+    # 2. Asset Diversity Score (number of unique asset types)
+    unique_assets = set(asset["asset_type"] for asset in assets)
+    features["asset_diversity_score"] = len(unique_assets)
+    
+    # 3. Asset Category Analysis
+    categories = [asset["asset_category"] for asset in assets]
+    category_counts = defaultdict(int)
+    for category in categories:
+        category_counts[category] += 1
+    
+    features["asset_categories"] = dict(category_counts)
+    
+    # 4. Transport Asset Indicator
+    features["has_transport_asset"] = "Transport" in categories
+    
+    # 5. Electronics Asset Indicator
+    features["has_electronics_asset"] = "Electronics" in categories
+    
+    # 6. Livestock Asset Indicator
+    features["has_livestock_asset"] = "Livestock" in categories
+    
+    # 7. Property Asset Indicator
+    features["has_property_asset"] = "Property" in categories
+    
+    # 8. High-Value Asset Indicator (assets worth > $1000)
+    high_value_assets = [asset for asset in assets if asset.get("estimated_value", 0) > 1000]
+    features["has_high_value_assets"] = len(high_value_assets) > 0
+    features["high_value_asset_count"] = len(high_value_assets)
+    
+    # 9. Asset Condition Score (average)
+    condition_scores = [asset.get("condition_score", 0) for asset in assets if asset.get("condition_score")]
+    features["average_asset_condition"] = round(statistics.mean(condition_scores), 2) if condition_scores else 0
+    
+    # 10. Location Stability Score
+    features["location_stability_score"] = calculate_location_stability(assets)
+    
+    # 11. Device Analysis
+    device_info = analyze_devices(assets)
+    features.update(device_info)
+    
+    # 12. Asset to Device Ratio
+    device_tier_score = device_info.get("primary_device_tier_score", 50)
+    if device_tier_score > 0:
+        features["asset_to_device_ratio"] = round(features["total_asset_value"] / device_tier_score, 2)
+    else:
+        features["asset_to_device_ratio"] = 0
+    
+    # 13. Temporal Analysis
+    features.update(analyze_temporal_patterns(assets))
+    
+    # 14. Asset Concentration (Gini-like coefficient)
+    features["asset_concentration_score"] = calculate_asset_concentration(assets)
+    
+    # 15. Detection Confidence Score
+    confidence_scores = [asset.get("detection_confidence", 0) for asset in assets if asset.get("detection_confidence")]
+    features["average_detection_confidence"] = round(statistics.mean(confidence_scores), 3) if confidence_scores else 0
+    
+    return features
+
+def get_empty_features() -> Dict[str, Any]:
+    """Return empty/default features when no assets are found."""
+    return {
+        "total_asset_value": 0,
+        "asset_diversity_score": 0,
+        "asset_categories": {},
+        "has_transport_asset": False,
+        "has_electronics_asset": False,
+        "has_livestock_asset": False,
+        "has_property_asset": False,
+        "has_high_value_assets": False,
+        "high_value_asset_count": 0,
+        "average_asset_condition": 0,
+        "location_stability_score": 0,
+        "primary_device_model": None,
+        "primary_device_tier_score": 50,
+        "unique_devices_count": 0,
+        "asset_to_device_ratio": 0,
+        "image_span_days": 0,
+        "images_per_day": 0,
+        "has_recent_images": False,
+        "asset_concentration_score": 0,
+        "average_detection_confidence": 0,
+    }
+
+def calculate_location_stability(assets: List[Dict[str, Any]]) -> float:
+    """Calculate location stability score based on GPS coordinate variance."""
+    gps_coords = []
+    
+    for asset in assets:
+        coords = asset.get("gps_coordinates")
+        if coords and isinstance(coords, dict):
+            lat = coords.get("latitude")
+            lon = coords.get("longitude")
+            if lat is not None and lon is not None:
+                gps_coords.append((lat, lon))
+    
+    if len(gps_coords) < 2:
+        return 10.0  # Maximum stability if 0-1 locations
+    
+    # Calculate variance in coordinates
+    lats = [coord[0] for coord in gps_coords]
+    lons = [coord[1] for coord in gps_coords]
+    
+    lat_variance = statistics.variance(lats) if len(lats) > 1 else 0
+    lon_variance = statistics.variance(lons) if len(lons) > 1 else 0
+    
+    # Convert variance to a stability score (0-10, higher is more stable)
+    # Lower variance = higher stability
+    total_variance = lat_variance + lon_variance
+    
+    # Normalize to 0-10 scale (this is a simplified approach)
+    stability_score = max(0, 10 - (total_variance * 1000))  # Scale factor might need adjustment
+    
+    return round(min(10, stability_score), 2)
+
+def analyze_devices(assets: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Analyze device information from assets."""
+    device_models = [asset.get("device_model") for asset in assets if asset.get("device_model")]
+    
+    if not device_models:
+        return {
+            "primary_device_model": None,
+            "primary_device_tier_score": 50,  # Default score
+            "unique_devices_count": 0,
+        }
+    
+    # Count device occurrences
+    device_counts = defaultdict(int)
+    for device in device_models:
+        device_counts[device] += 1
+    
+    # Find most common device
+    primary_device = max(device_counts, key=device_counts.get)
+    
+    return {
+        "primary_device_model": primary_device,
+        "primary_device_tier_score": get_phone_tier_score(primary_device),
+        "unique_devices_count": len(set(device_models)),
+    }
+
+def analyze_temporal_patterns(assets: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Analyze temporal patterns in the images."""
+    timestamps = []
+    
+    for asset in assets:
+        timestamp_str = asset.get("timestamp")
+        if timestamp_str:
+            try:
+                # Try to parse ISO format first
+                if 'T' in timestamp_str:
+                    timestamp = datetime.fromisoformat(timestamp_str.replace('Z', '+00:00'))
+                else:
+                    # Try other common formats
+                    timestamp = datetime.strptime(timestamp_str, "%Y:%m:%d %H:%M:%S")
+                timestamps.append(timestamp)
+            except:
+                continue
+    
+    if not timestamps:
+        return {
+            "image_span_days": 0,
+            "images_per_day": 0,
+            "has_recent_images": False,
+        }
+    
+    # Sort timestamps
+    timestamps.sort()
+    
+    # Calculate span
+    span = (timestamps[-1] - timestamps[0]).days if len(timestamps) > 1 else 0
+    
+    # Images per day
+    images_per_day = len(timestamps) / max(1, span) if span > 0 else len(timestamps)
+    
+    # Check if any images are recent (within last 30 days)
+    now = datetime.now()
+    recent_threshold = now.replace(day=now.day-30) if now.day > 30 else now.replace(month=now.month-1)
+    has_recent = any(ts > recent_threshold for ts in timestamps)
+    
+    return {
+        "image_span_days": span,
+        "images_per_day": round(images_per_day, 2),
+        "has_recent_images": has_recent,
+    }
+
+def calculate_asset_concentration(assets: List[Dict[str, Any]]) -> float:
+    """Calculate how concentrated the asset values are (wealth distribution)."""
+    values = [asset.get("estimated_value", 0) for asset in assets]
+    
+    if not values or sum(values) == 0:
+        return 0
+    
+    # Sort values in descending order
+    values.sort(reverse=True)
+    total_value = sum(values)
+    
+    # Calculate what percentage the top asset represents
+    top_asset_percentage = (values[0] / total_value) * 100 if values else 0
+    
+    # Higher concentration = higher score (0-100)
+    return round(top_asset_percentage, 2)
