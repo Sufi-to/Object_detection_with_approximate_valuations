@@ -316,11 +316,20 @@ async def get_batch_details(batch_id: str, user_id: str = None):
         if not batch_details:
             raise HTTPException(status_code=404, detail="Batch not found")
         
-        # Convert detected assets to proper model format if they exist
-        if 'detected_assets' in batch_details:
-            batch_details['detected_assets'] = [
-                DetectedAsset(**asset) for asset in batch_details['detected_assets']
-            ]
+        # Convert analysis result to proper model format if it exists
+        if 'analysis_result' in batch_details and batch_details['analysis_result']:
+            result = batch_details['analysis_result']
+            
+            # Convert detected assets to proper model format if they exist
+            if 'detected_assets' in result:
+                result['detected_assets'] = [
+                    DetectedAsset(**asset) for asset in result['detected_assets']
+                ]
+            
+            # Convert credit features to proper model format
+            if 'credit_features' in result and result['credit_features']:
+                # Create AnalysisResult object
+                batch_details['analysis_result'] = AnalysisResult(**result)
         
         return BatchDetailsResponse(**batch_details)
     except HTTPException:

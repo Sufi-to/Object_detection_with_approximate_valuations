@@ -299,16 +299,16 @@ class DatabaseManager:
                     if result['processing_summary']:
                         result['processing_summary'] = json.loads(result['processing_summary'])
                     
-                    batch['analysis_result'] = result
-                    
-                    # Get detected assets
+                    # Get detected assets for this result
                     cursor.execute("""
-                        SELECT * FROM detected_assets WHERE batch_id = ?
+                        SELECT * FROM detected_assets WHERE batch_id = ? AND result_id = ?
                         ORDER BY estimated_value DESC
-                    """, (batch_id,))
+                    """, (batch_id, result['result_id']))
                     
                     assets = [dict(row) for row in cursor.fetchall()]
-                    batch['detected_assets'] = assets
+                    result['detected_assets'] = assets
+                    
+                    batch['analysis_result'] = result
             
             return batch
     

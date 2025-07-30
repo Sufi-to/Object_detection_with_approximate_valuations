@@ -88,7 +88,7 @@ print_info "Installing NumPy with version constraint..."
 pip install -q "numpy>=1.26.0,<2.0.0"
 
 # Install other requirements
-pip install -q -r orion_africa_images/requirements.txt
+pip install -q -r requirements.txt
 print_status "Dependencies installed"
 
 # Start Redis if not running
