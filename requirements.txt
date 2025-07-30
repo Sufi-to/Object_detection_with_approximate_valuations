@@ -1,0 +1,5 @@
+# This file references the main requirements
+# Install with: pip install -r orion_africa_images/requirements.txt
+
+# Or copy the main requirements here for convenience:
+-r orion_africa_images/requirements.txt

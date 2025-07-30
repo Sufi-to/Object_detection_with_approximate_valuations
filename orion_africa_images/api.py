@@ -6,13 +6,22 @@ import os
 import uuid
 import shutil
 from typing import List
-from fastapi import FastAPI, File, UploadFile, HTTPException, BackgroundTasks
+from fastapi import FastAPI, File, UploadFile, HTTPException, BackgroundTasks, Form
 from fastapi.responses import JSONResponse
 from celery import group, chain
 from celery_app import celery_app
 from image_processor import process_image
 from report_generator import generate_final_report
 from config import MAX_FILE_SIZE, ALLOWED_EXTENSIONS
+from database import db
+from models import (
+    CreateBatchResponse, 
+    BatchStatusResponse, 
+    BatchDetailsResponse,
+    UserStatistics,
+    DetectedAsset,
+    AnalysisResult
+)
 
 app = FastAPI(
     title="Orion Africa Image Analysis API",
@@ -80,10 +89,13 @@ def save_uploaded_file(file: UploadFile, batch_id: str) -> str:
     
     return os.path.abspath(file_path)
 
-@app.post("/analysis/create_batch")
-async def create_analysis_batch(files: List[UploadFile] = File(...)):
+@app.post("/analysis/create_batch", response_model=CreateBatchResponse)
+async def create_analysis_batch(
+    user_id: str = Form(..., description="Unique identifier for the user"),
+    files: List[UploadFile] = File(...)
+):
     """
-    Create a new image analysis batch.
+    Create a new image analysis batch for a specific user.
     
     This endpoint accepts multiple image files and processes them asynchronously.
     Returns immediately with a batch ID that can be used to check status.
@@ -93,6 +105,9 @@ async def create_analysis_batch(files: List[UploadFile] = File(...)):
     
     if len(files) > 20:  # Limit batch size
         raise HTTPException(status_code=400, detail="Too many files. Maximum 20 files per batch.")
+    
+    if not user_id or not user_id.strip():
+        raise HTTPException(status_code=400, detail="User ID is required")
     
     # Validate all files first
     for file in files:
@@ -106,11 +121,17 @@ async def create_analysis_batch(files: List[UploadFile] = File(...)):
     batch_id = str(uuid.uuid4())
     
     try:
+        # Create or update user in database
+        db.create_user(user_id)
+        db.update_user_activity(user_id)
+        
         # Save all files
         file_paths = []
+        file_names = []
         for file in files:
             file_path = save_uploaded_file(file, batch_id)
             file_paths.append(file_path)
+            file_names.append(file.filename)
         
         # Create Celery workflow
         # Step 1: Create a group of image processing tasks (parallel execution)
@@ -118,35 +139,37 @@ async def create_analysis_batch(files: List[UploadFile] = File(...)):
             process_image.s(file_path) for file_path in file_paths
         )
         
-        # Step 2: Chain the group to the report generator (sequential execution)
+        # Step 2: Chain the group to the report generator with user_id (sequential execution)
         workflow = chain(
             image_processing_group,
-            generate_final_report.s(batch_id)
+            generate_final_report.s(batch_id, user_id)
         )
         
         # Execute the workflow
         result = workflow.apply_async()
         
-        # Store batch information
+        # Store batch information in database
+        db.create_batch(batch_id, user_id, len(files), file_names, result.id)
+        
+        # Store batch information in memory for quick access
         batch_status[batch_id] = {
             "batch_id": batch_id,
+            "user_id": user_id,
             "status": "processing",
             "total_files": len(files),
-            "file_names": [file.filename for file in files],
+            "file_names": file_names,
             "task_id": result.id,
             "created_at": "2025-01-24T00:00:00Z"  # In production, use actual timestamp
         }
         
-        return JSONResponse(
-            status_code=202,  # HTTP 202 Accepted
-            content={
-                "message": "Batch created successfully and processing started",
-                "batch_id": batch_id,
-                "status": "processing",
-                "total_files": len(files),
-                "estimated_completion_time": "2-5 minutes",
-                "status_check_url": f"/analysis/batch/{batch_id}/status"
-            }
+        return CreateBatchResponse(
+            message="Batch created successfully and processing started",
+            batch_id=batch_id,
+            user_id=user_id,
+            status="processing",
+            total_files=len(files),
+            estimated_completion_time="2-5 minutes",
+            status_check_url=f"/analysis/batch/{batch_id}/status"
         )
     
     except Exception as e:
@@ -256,6 +279,54 @@ async def list_batches():
         "batches": list(batch_status.values()),
         "total_batches": len(batch_status)
     }
+
+@app.get("/users/{user_id}/batches")
+async def get_user_batches(user_id: str, limit: int = 50):
+    """Get all batches for a specific user."""
+    if limit > 100:
+        limit = 100  # Cap the limit
+    
+    try:
+        batches = db.get_user_batches(user_id, limit)
+        return {
+            "user_id": user_id,
+            "batches": batches,
+            "total_batches": len(batches)
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to retrieve user batches: {str(e)}")
+
+@app.get("/users/{user_id}/statistics", response_model=UserStatistics)
+async def get_user_statistics(user_id: str):
+    """Get comprehensive statistics for a user."""
+    try:
+        stats = db.get_user_statistics(user_id)
+        return UserStatistics(
+            user_id=user_id,
+            **stats
+        )
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to retrieve user statistics: {str(e)}")
+
+@app.get("/analysis/batch/{batch_id}/details", response_model=BatchDetailsResponse)
+async def get_batch_details(batch_id: str, user_id: str = None):
+    """Get detailed information about a specific batch including detected assets."""
+    try:
+        batch_details = db.get_batch_details(batch_id, user_id)
+        if not batch_details:
+            raise HTTPException(status_code=404, detail="Batch not found")
+        
+        # Convert detected assets to proper model format if they exist
+        if 'detected_assets' in batch_details:
+            batch_details['detected_assets'] = [
+                DetectedAsset(**asset) for asset in batch_details['detected_assets']
+            ]
+        
+        return BatchDetailsResponse(**batch_details)
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to retrieve batch details: {str(e)}")
 
 if __name__ == "__main__":
     import uvicorn

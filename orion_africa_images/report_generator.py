@@ -10,27 +10,46 @@ from typing import List, Dict, Any, Set
 from collections import defaultdict
 from celery_app import celery_app
 from config import get_phone_tier_score
+from log_utils import get_batch_logs, clear_batch_logs, log_info, log_success
+from database import db
 
 @celery_app.task(bind=True)
-def generate_final_report(self, all_asset_records: List[List[Dict[str, Any]]], batch_id: str) -> Dict[str, Any]:
+def generate_final_report(self, all_asset_records: List[List[Dict[str, Any]]], batch_id: str, user_id: str = None) -> Dict[str, Any]:
     """
     Generate the final analysis report from all processed images.
     
     Args:
         all_asset_records: List of asset record lists from each image
         batch_id: Unique identifier for this batch
+        user_id: User who owns this batch
         
     Returns:
-        Final JSON report with all calculated features
+        Final JSON report with all calculated features and processing logs
     """
     try:
+        log_info(f"Generating final report for batch: {batch_id}")
+        
         # Update task state
         self.update_state(state='PROGRESS', meta={'status': 'Consolidating data'})
         
+        # Get all processing logs from workers
+        processing_logs = get_batch_logs()
+        log_info(f"Collected {len(processing_logs)} log entries from workers")
+        
         # Flatten all asset records into a single list
         consolidated_assets = []
+        images_with_exif = 0
+        images_without_exif = 0
+        
         for image_assets in all_asset_records:
-            consolidated_assets.extend(image_assets)
+            if image_assets:  # If image has assets (meaning EXIF data was present)
+                consolidated_assets.extend(image_assets)
+                images_with_exif += 1
+            else:  # Empty list means no EXIF data, so no assets valued
+                images_without_exif += 1
+        
+        log_info(f"Processing results: {images_with_exif} images with EXIF, {images_without_exif} without EXIF")
+        log_info(f"Total assets from EXIF-verified images: {len(consolidated_assets)}")
         
         # Update task state
         self.update_state(state='PROGRESS', meta={'status': 'Calculating features'})
@@ -41,11 +60,26 @@ def generate_final_report(self, all_asset_records: List[List[Dict[str, Any]]], b
         # Update task state
         self.update_state(state='PROGRESS', meta={'status': 'Formatting report'})
         
+        # Organize logs by image for better readability
+        logs_by_image = {}
+        general_logs = []
+        
+        for log_entry in processing_logs:
+            if log_entry.get('image_path'):
+                image_name = log_entry['image_path'].split('/')[-1] if '/' in log_entry['image_path'] else log_entry['image_path']
+                if image_name not in logs_by_image:
+                    logs_by_image[image_name] = []
+                logs_by_image[image_name].append(log_entry)
+            else:
+                general_logs.append(log_entry)
+        
         # Create the final report structure
         final_report = {
             "batch_id": batch_id,
             "analysis_timestamp": datetime.utcnow().isoformat(),
             "total_images_processed": len(all_asset_records),
+            "images_with_exif_data": images_with_exif,
+            "images_without_exif_data": images_without_exif,
             "total_assets_detected": len(consolidated_assets),
             
             # Credit scoring features
@@ -54,22 +88,68 @@ def generate_final_report(self, all_asset_records: List[List[Dict[str, Any]]], b
             # Raw asset data (optional, for debugging)
             "raw_asset_data": consolidated_assets,
             
+            # Processing logs from workers
+            "processing_logs": {
+                "total_log_entries": len(processing_logs),
+                "logs_by_image": logs_by_image,
+                "general_logs": general_logs,
+                "log_summary": {
+                    "info_count": len([log for log in processing_logs if log.get('level') == 'INFO']),
+                    "warning_count": len([log for log in processing_logs if log.get('level') == 'WARNING']),
+                    "error_count": len([log for log in processing_logs if log.get('level') == 'ERROR']),
+                    "success_count": len([log for log in processing_logs if log.get('level') == 'SUCCESS']),
+                    "debug_count": len([log for log in processing_logs if log.get('level') == 'DEBUG'])
+                }
+            },
+            
             # Summary statistics
             "summary": {
-                "unique_asset_types": len(set(asset["asset_type"] for asset in consolidated_assets)),
-                "asset_categories_found": list(set(asset["asset_category"] for asset in consolidated_assets)),
+                "unique_asset_types": len(set(asset["asset_type"] for asset in consolidated_assets)) if consolidated_assets else 0,
+                "asset_categories_found": list(set(asset["asset_category"] for asset in consolidated_assets)) if consolidated_assets else [],
                 "total_estimated_value": features["total_asset_value"],
-                "has_location_data": any(asset.get("gps_coordinates") for asset in consolidated_assets),
-                "devices_detected": list(set(filter(None, [asset.get("device_model") for asset in consolidated_assets]))),
+                "has_location_data": any(asset.get("gps_coordinates") for asset in consolidated_assets) if consolidated_assets else False,
+                "devices_detected": list(set(filter(None, [asset.get("device_model") for asset in consolidated_assets]))) if consolidated_assets else [],
+                "exif_verification_rate": f"{(images_with_exif / len(all_asset_records) * 100):.1f}%" if all_asset_records else "0.0%",
+                "authenticity_verification": {
+                    "images_with_exif": images_with_exif,
+                    "images_without_exif": images_without_exif,
+                    "evaluation_policy": "Asset evaluation requires EXIF metadata for authenticity verification",
+                    "note": f"{images_without_exif} images excluded from asset evaluation due to missing EXIF data" if images_without_exif > 0 else "All images passed EXIF verification"
+                }
             }
         }
         
         # Update task state
         self.update_state(state='SUCCESS', meta={'status': 'Report generated', 'total_value': features["total_asset_value"]})
         
+        log_success(f"Final report generated successfully - Total value: ${features['total_asset_value']}")
+        
+        # Save results to database if user_id is provided
+        if user_id:
+            try:
+                result_id = db.save_analysis_result(batch_id, user_id, final_report)
+                if result_id:
+                    log_info(f"Analysis result saved to database with ID: {result_id}")
+                    # Update batch status to completed
+                    db.update_batch_status(batch_id, 'completed')
+                else:
+                    log_info("Failed to save analysis result to database")
+            except Exception as e:
+                log_info(f"Error saving to database: {str(e)}")
+        
+        # Clear the logs for the next batch
+        clear_batch_logs()
+        
         return final_report
     
     except Exception as e:
+        # Update batch status to failed if user_id is provided
+        if user_id:
+            try:
+                db.update_batch_status(batch_id, 'failed', str(e))
+            except Exception:
+                pass
+        
         # Update task state with error
         self.update_state(
             state='FAILURE',
