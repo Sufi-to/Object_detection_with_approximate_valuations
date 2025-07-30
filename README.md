@@ -69,6 +69,45 @@ curl -X POST "http://localhost:8000/analysis/create_batch" \
 curl "http://localhost:8000/analysis/batch/abc-123-def/details"
 ```
 
+## Input Requirements
+
+**User Data:**
+- `user_id`: Unique identifier for the user
+- `files`: Image files (JPEG, PNG) containing user assets
+
+**Image Content:** Photos of vehicles, property, electronics, livestock, furniture, or agricultural equipment with intact EXIF metadata for authenticity verification.
+
+## Output Data
+
+**Credit Scoring Features:**
+- Asset valuation and diversity metrics
+- Location stability analysis
+- Device quality assessment
+- Authentication verification rates
+- Individual asset records with confidence scores
+
+**Sample Output:**
+```json
+{
+  "analysis_result": {
+    "credit_features": {
+      "total_asset_value": 25000.0,
+      "asset_diversity_score": 4,
+      "location_stability_score": 8.5,
+      "exif_verification_rate": "100.0%"
+    },
+    "detected_assets": [
+      {
+        "asset_type": "car",
+        "estimated_value": 15000.0,
+        "detection_confidence": 0.94,
+        "condition_score": 7.8
+      }
+    ]
+  }
+}
+```
+
 ## Credit Scoring Features
 
 The system calculates 15+ financial metrics including:
