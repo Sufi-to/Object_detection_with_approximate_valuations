@@ -89,19 +89,6 @@ The system calculates 15+ financial metrics including:
 - **analysis_results**: Credit scoring features and metrics
 - **detected_assets**: Individual asset records with confidence scores
 
-## Deployment Options
-
-### Free Platforms (Demo/Testing)
-- **Render**: Free tier with 750 hours/month
-- **Railway**: $5 monthly credit
-- **Fly.io**: 3 free apps
-
-### Production Platforms
-- **DigitalOcean**: $50/month (African data centers)
-- **AWS**: $100+/month (enterprise scale)
-
-See `DEPLOYMENT_PLAN.md` and `FREE_DEMO_DEPLOYMENT.md` for detailed setup instructions.
-
 ## Project Structure
 
 ```
