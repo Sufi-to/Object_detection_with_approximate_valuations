@@ -7,12 +7,12 @@ celery==5.3.4
 redis==5.0.1
 
 # Data Processing - MUST come first to pin NumPy version
-numpy>=1.26.0,<2.0.0
+numpy>=2.0.0,<2.3.0
 
 # AI and Image Processing
 ultralytics==8.1.0
 Pillow==10.2.0
-opencv-python==4.9.0.80
+opencv-python>=4.9.0
 
 # Data Processing - additional packages
 pandas>=2.2.0

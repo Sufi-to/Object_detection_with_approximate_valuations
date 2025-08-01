@@ -45,6 +45,7 @@ check_redis() {
 # Change to script directory
 cd "$(dirname "$0")"
 PROJECT_DIR="$(pwd)"
+CLEANUP_DONE=false
 
 print_info "Project directory: $PROJECT_DIR"
 
@@ -72,6 +73,8 @@ if [ ! -d "venv" ]; then
     print_info "Creating virtual environment..."
     python3 -m venv venv
     print_status "Virtual environment created"
+else
+    print_status "Virtual environment exists"
 fi
 
 # Activate virtual environment
@@ -83,11 +86,7 @@ print_status "Virtual environment activated"
 print_info "Installing Python dependencies..."
 pip install -q --upgrade pip
 
-# Install NumPy first with explicit version constraint to prevent conflicts
-print_info "Installing NumPy with version constraint..."
-pip install -q "numpy>=1.26.0,<2.0.0"
-
-# Install other requirements
+# Install requirements with proper dependency resolution
 pip install -q -r requirements.txt
 print_status "Dependencies installed"
 
@@ -114,13 +113,18 @@ print_status "Directories created"
 
 # Function to cleanup on exit
 cleanup() {
+    if [ "$CLEANUP_DONE" = "true" ]; then
+        return
+    fi
+    CLEANUP_DONE=true
+    
     echo ""
     print_info "Shutting down services..."
-    if [ ! -z "$CELERY_PID" ]; then
+    if [ ! -z "$CELERY_PID" ] && kill -0 $CELERY_PID 2>/dev/null; then
         kill $CELERY_PID 2>/dev/null || true
         print_status "Celery worker stopped"
     fi
-    if [ ! -z "$API_PID" ]; then
+    if [ ! -z "$API_PID" ] && kill -0 $API_PID 2>/dev/null; then
         kill $API_PID 2>/dev/null || true
         print_status "API server stopped"
     fi
@@ -135,9 +139,10 @@ echo ""
 print_info "Starting Celery worker..."
 cd orion_africa_images
 PYTHONPATH=$(pwd) celery -A celery_app worker --loglevel=info --detach
-CELERY_PID=$(pgrep -f "celery.*worker")
 sleep 3
 
+# More robust PID detection
+CELERY_PID=$(pgrep -f "celery.*worker" | head -1)
 if [ ! -z "$CELERY_PID" ] && kill -0 $CELERY_PID 2>/dev/null; then
     print_status "Celery worker started (PID: $CELERY_PID)"
 else
