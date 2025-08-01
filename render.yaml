@@ -1,0 +1,29 @@
+services:
+  # Main API Service
+  - type: web
+    name: orion-africa-api
+    runtime: python3
+    buildCommand: "./render_build.sh"
+    startCommand: "./render_start.sh"
+    plan: free  # Change to 'starter' or higher for production
+    healthCheckPath: /health
+    envVars:
+      - key: HOST
+        value: "0.0.0.0"
+      - key: PYTHON_VERSION
+        value: "3.12"
+      - key: REDIS_URL
+        value: "redis://localhost:6379"
+    
+  # Redis Service (optional - you can use Render's Redis addon instead)
+  # - type: redis
+  #   name: orion-africa-redis
+  #   plan: free
+  #   ipAllowList: []
+
+databases:
+  # PostgreSQL for production (optional upgrade from SQLite)
+  # - name: orion-africa-db
+  #   plan: free
+  #   databaseName: orion_africa
+  #   user: orion_user
