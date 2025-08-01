@@ -10,7 +10,7 @@ AI-powered image analysis for credit risk assessment in African financial instit
 - **Database Storage**: SQLite with PostgreSQL migration support
 - **RESTful API**: FastAPI with interactive documentation
 - **Scalable Processing**: Celery workers for background tasks
-- **Production Ready**: Multiple deployment options including free platforms
+- **Production Ready**: Comprehensive system architecture and documentation
 
 ## Architecture
 
@@ -136,8 +136,6 @@ orion-africa-credit-scoring/
 ├── launch.sh                    # System launcher
 ├── requirements.txt             # Dependencies
 ├── DATABASE_DESIGN.md           # Database documentation
-├── DEPLOYMENT_PLAN.md           # Deployment strategies
-├── FREE_DEMO_DEPLOYMENT.md      # Free deployment options
 └── orion_africa_images/         # Main application
     ├── api.py                   # FastAPI server
     ├── celery_app.py            # Task queue
@@ -180,8 +178,6 @@ curl -X POST "http://localhost:8000/analysis/create_batch" \
 ## Documentation
 
 - `DATABASE_DESIGN.md`: Complete database schema and relationships
-- `DEPLOYMENT_PLAN.md`: Production deployment with cost analysis  
-- `FREE_DEMO_DEPLOYMENT.md`: Free cloud deployment for testing
 - Interactive API docs available at `/docs` when running
 
 ---

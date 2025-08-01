@@ -89,13 +89,6 @@ python-jose[cryptography]==3.3.0  # JSON Web Token handling
 # Compatible with Linux, macOS, and Windows
 
 # ============================================================================
-# PRODUCTION DEPLOYMENT
-# ============================================================================
-# For production deployments, consider adding:
-# gunicorn==21.2.0         # WSGI HTTP Server
-# psycopg2-binary==2.9.7   # PostgreSQL adapter (if using PostgreSQL)
-
-# ============================================================================
 # OPTIONAL ENHANCEMENTS
 # ============================================================================
 # matplotlib==3.7.2        # Plotting and visualization
