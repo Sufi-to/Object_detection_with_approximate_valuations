@@ -3,17 +3,17 @@ services:
   - type: web
     name: orion-africa-api
     runtime: python
-    buildCommand: "./render_build.sh"
-    startCommand: "./render_start.sh"
-    plan: free  # Change to 'starter' or higher for production
+    buildCommand: "pip install -r requirements.txt"
+    startCommand: "cd orion_africa_images && python -m uvicorn api:app --host 0.0.0.0 --port $PORT"
+    plan: free
     healthCheckPath: /health
     envVars:
       - key: HOST
         value: "0.0.0.0"
       - key: PYTHON_VERSION
         value: "3.12"
-      - key: REDIS_URL
-        value: "redis://localhost:6379"
+      - key: PYTHONPATH
+        value: "/opt/render/project/src/orion_africa_images"
     
   # Redis Service (optional - you can use Render's Redis addon instead)
   # - type: redis

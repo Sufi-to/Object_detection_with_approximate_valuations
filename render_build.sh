@@ -5,6 +5,11 @@ set -o errexit  # Exit on error
 
 echo "🚀 Starting Render build process..."
 
+# Install system dependencies for OpenCV
+echo "📦 Installing system dependencies..."
+apt-get update
+apt-get install -y libgl1-mesa-glx libglib2.0-0 libsm6 libxext6 libxrender-dev libgomp1
+
 # Install Python dependencies
 echo "📦 Installing Python dependencies..."
 pip install --upgrade pip
