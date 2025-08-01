@@ -2,7 +2,7 @@ services:
   # Main API Service
   - type: web
     name: orion-africa-api
-    runtime: python3
+    runtime: python
     buildCommand: "./render_build.sh"
     startCommand: "./render_start.sh"
     plan: free  # Change to 'starter' or higher for production
