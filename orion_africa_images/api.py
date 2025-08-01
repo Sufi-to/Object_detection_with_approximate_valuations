@@ -383,7 +383,7 @@ if __name__ == "__main__":
         # Configure uvicorn with proper settings to avoid lifespan issues
         config = uvicorn.Config(
             app=app,
-            host="0.0.0.0",
+            host="127.0.0.1",  # Local access only (not public)
             port=8000,
             log_level="info",
             access_log=True,
