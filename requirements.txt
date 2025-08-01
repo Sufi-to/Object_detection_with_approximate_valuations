@@ -18,7 +18,7 @@ redis==5.0.1              # Message broker and result backend for Celery
 # COMPUTER VISION & AI
 # ============================================================================
 ultralytics>=8.0.0        # YOLOv8 object detection model (latest compatible)
-opencv-python-headless>=4.8.0      # Computer vision library (headless for server)
+opencv-python>=4.8.0      # Computer vision library
 Pillow>=10.0.0            # Python Imaging Library (PIL)
 torch>=2.2.0              # PyTorch deep learning framework (Python 3.12 compatible)
 torchvision>=0.17.0       # Computer vision models and utilities

@@ -24,17 +24,11 @@ Database Storage              AI Processing Pipeline
 
 ## Quick Start
 
-### Local Development
 ```bash
 git clone https://github.com/Sufi-to/orion-africa-credit-scoring.git
 cd orion-africa-credit-scoring
 ./launch.sh
 ```
-
-### Deploy to Render
-[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/Sufi-to/orion-africa-credit-scoring)
-
-**One-Click Deployment** or see [RENDER_DEPLOYMENT.md](RENDER_DEPLOYMENT.md) for manual setup.
 
 **Services**: API (http://localhost:8000) | Docs (http://localhost:8000/docs) | Health (http://localhost:8000/health)
 

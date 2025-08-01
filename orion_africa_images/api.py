@@ -381,14 +381,10 @@ if __name__ == "__main__":
     
     try:
         # Configure uvicorn with proper settings to avoid lifespan issues
-        # Use environment variables for production deployment
-        host = os.getenv("HOST", "127.0.0.1")  # Render will override this
-        port = int(os.getenv("PORT", 8000))    # Render provides PORT env var
-        
         config = uvicorn.Config(
             app=app,
-            host=host,
-            port=port,
+            host="127.0.0.1",  # Local access only
+            port=8000,
             log_level="info",
             access_log=True,
             loop="asyncio"
