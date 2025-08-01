@@ -2,8 +2,18 @@
 Configuration module for the image analysis microservice.
 Contains all business logic mappings and system settings.
 """
+import os
 import random
 from typing import Dict, List, Tuple
+
+# Environment-based Configuration
+MAX_FILE_SIZE = int(os.getenv("MAX_FILE_SIZE", "10485760"))  # 10MB default
+ALLOWED_EXTENSIONS = os.getenv("ALLOWED_EXTENSIONS", ".jpg,.jpeg,.png,.gif,.bmp,.webp").split(",")
+
+# Redis/Celery Configuration
+REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379")
+CELERY_BROKER_URL = os.getenv("CELERY_BROKER_URL", REDIS_URL)
+CELERY_RESULT_BACKEND = os.getenv("CELERY_RESULT_BACKEND", REDIS_URL)
 
 # Asset Category Mappings
 ASSET_CATEGORIES = {
@@ -139,9 +149,8 @@ REDIS_URL = "redis://localhost:6379/0"
 YOLO_MODEL_PATH = "yolov8n.pt"  # Will download automatically if not present
 CONFIDENCE_THRESHOLD = 0.5
 
-# File Upload Settings
-MAX_FILE_SIZE = 10 * 1024 * 1024  # 10MB
-ALLOWED_EXTENSIONS = {".jpg", ".jpeg", ".png", ".bmp", ".tiff"}
+# Detection Settings
+CONFIDENCE_THRESHOLD = 0.5
 
 def get_asset_category(object_name: str) -> str:
     """Get the category for a detected object."""
