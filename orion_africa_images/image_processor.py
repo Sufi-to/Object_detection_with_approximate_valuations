@@ -12,8 +12,8 @@ from PIL.ExifTags import TAGS, GPSTAGS
 import exifread
 from ultralytics import YOLO
 import numpy as np
-from celery_app import celery_app
-from config import (
+from orion_africa_images.celery_app import celery_app
+from orion_africa_images.config import (
     get_asset_category,
     get_mock_asset_value,
     get_mock_condition_score,
@@ -21,7 +21,7 @@ from config import (
     YOLO_MODEL_PATH,
     CONFIDENCE_THRESHOLD
 )
-from log_utils import log_info, log_warning, log_error, log_success, log_debug
+from orion_africa_images.log_utils import log_info, log_warning, log_error, log_success, log_debug
 
 # Load YOLO model (will be cached after first load)
 yolo_model = None

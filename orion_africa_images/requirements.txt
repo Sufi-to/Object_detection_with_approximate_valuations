@@ -1,34 +1,64 @@
-# Web Framework
-fastapi==0.108.0
-uvicorn[standard]==0.24.0
+# Orion Africa Credit Scoring - Microservice Dependencies
+# Complete and accurate requirements for the image analysis microservice
 
-# Task Queue
-celery==5.3.4
-redis==5.0.1
+# ============================================================================
+# WEB FRAMEWORK & API SERVER
+# ============================================================================
+fastapi==0.108.0              # High-performance web framework for building APIs
+uvicorn[standard]==0.24.0     # ASGI server for FastAPI with standard extras
+python-multipart==0.0.6       # File upload support for FastAPI
 
-# Data Processing - MUST come first to pin NumPy version
-numpy>=2.0.0,<2.3.0
+# ============================================================================
+# TASK QUEUE & MESSAGE BROKER
+# ============================================================================
+celery==5.3.4                 # Distributed task queue for background processing
+redis==5.0.1                  # Message broker and result backend for Celery
 
-# AI and Image Processing
-ultralytics==8.1.0
-Pillow==10.2.0
-opencv-python>=4.9.0
+# ============================================================================
+# DATA PROCESSING - MUST COME FIRST FOR NUMPY VERSION PINNING
+# ============================================================================
+numpy>=2.0.0,<2.3.0           # Numerical computing (compatible with OpenCV 4.9+)
 
-# Data Processing - additional packages
-pandas>=2.2.0
+# ============================================================================
+# AI & COMPUTER VISION
+# ============================================================================
+ultralytics==8.1.0            # YOLOv8 object detection model
+torch>=2.2.0                  # PyTorch deep learning framework (for ultralytics)
+torchvision>=0.17.0           # Computer vision models and utilities
+opencv-python>=4.9.0          # Computer vision library
+Pillow==10.2.0                # Python Imaging Library (PIL)
 
-# Image Metadata
-exifread==3.0.0
+# ============================================================================
+# DATA PROCESSING & ANALYSIS
+# ============================================================================
+pandas>=2.2.0                 # Data manipulation and analysis
 
-# HTTP Requests for testing
-requests>=2.31.0
+# ============================================================================
+# IMAGE METADATA EXTRACTION
+# ============================================================================
+exifread==3.0.0               # EXIF metadata extraction from images
 
-# Environment Variables
-python-multipart==0.0.6
+# ============================================================================
+# DATA MODELS & VALIDATION
+# ============================================================================
+pydantic>=2.5.0               # Data validation and serialization models
 
-# Database (SQLite is included with Python)
-# No additional dependencies needed for SQLite
+# ============================================================================
+# HTTP REQUESTS & API TESTING
+# ============================================================================
+requests>=2.31.0              # HTTP library for API calls and testing
 
-# Additional dependencies for Python 3.12 compatibility
-setuptools>=69.0.0
-wheel>=0.42.0
+# ============================================================================
+# PYTHON COMPATIBILITY & BUILD TOOLS
+# ============================================================================
+setuptools>=69.0.0            # Python package building tools
+wheel>=0.42.0                 # Binary package format for Python
+
+# ============================================================================
+# NOTES
+# ============================================================================
+# SQLite: Included with Python, no additional dependencies needed
+# Standard Library packages used: 
+#   - os, uuid, shutil, asyncio, json, sqlite3, datetime, typing
+#   - contextlib, collections, statistics, signal
+# All other imports are covered by the packages above

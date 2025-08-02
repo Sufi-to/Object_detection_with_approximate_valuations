@@ -86,8 +86,8 @@ print_status "Virtual environment activated"
 print_info "Installing Python dependencies..."
 pip install -q --upgrade pip
 
-# Install requirements with proper dependency resolution
-pip install -q -r requirements.txt
+# Install requirements from microservice directory with proper dependency resolution
+pip install -q -r orion_africa_images/requirements.txt
 print_status "Dependencies installed"
 
 # Start Redis if not running
@@ -137,8 +137,8 @@ trap cleanup EXIT INT TERM
 # Start Celery worker
 echo ""
 print_info "Starting Celery worker..."
-cd orion_africa_images
-PYTHONPATH=$(pwd) celery -A celery_app worker --loglevel=info --detach
+# Stay in project root and use full module path
+PYTHONPATH=$PROJECT_DIR celery -A orion_africa_images.celery_app worker --loglevel=info --detach
 sleep 3
 
 # More robust PID detection
@@ -152,7 +152,8 @@ fi
 
 # Start API server
 print_info "Starting API server..."
-python api.py &
+cd orion_africa_images
+PYTHONPATH=$PROJECT_DIR python api.py &
 API_PID=$!
 sleep 3
 

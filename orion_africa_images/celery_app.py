@@ -13,8 +13,8 @@ celery_app = Celery(
     broker=REDIS_URL,
     backend=REDIS_URL,
     include=[
-        "image_processor",
-        "report_generator",
+        "orion_africa_images.image_processor",
+        "orion_africa_images.report_generator",
     ]
 )
 

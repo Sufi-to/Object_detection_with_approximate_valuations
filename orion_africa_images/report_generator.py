@@ -8,10 +8,10 @@ import statistics
 from datetime import datetime
 from typing import List, Dict, Any, Set
 from collections import defaultdict
-from celery_app import celery_app
-from config import get_phone_tier_score
-from log_utils import get_batch_logs, clear_batch_logs, log_info, log_success
-from database import db
+from orion_africa_images.celery_app import celery_app
+from orion_africa_images.config import get_phone_tier_score
+from orion_africa_images.log_utils import get_batch_logs, clear_batch_logs, log_info, log_success
+from orion_africa_images.database import db
 
 @celery_app.task(bind=True)
 def generate_final_report(self, all_asset_records: List[List[Dict[str, Any]]], batch_id: str, user_id: str = None) -> Dict[str, Any]:

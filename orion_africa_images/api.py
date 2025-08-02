@@ -12,10 +12,10 @@ from fastapi import FastAPI, File, UploadFile, HTTPException, BackgroundTasks, F
 from fastapi.responses import JSONResponse
 from celery import group, chain
 from celery_app import celery_app
-from image_processor import process_image
-from report_generator import generate_final_report
-from config import MAX_FILE_SIZE, ALLOWED_EXTENSIONS
-from database import db
+from orion_africa_images.image_processor import process_image
+from orion_africa_images.report_generator import generate_final_report
+from orion_africa_images.config import MAX_FILE_SIZE, ALLOWED_EXTENSIONS
+from orion_africa_images.database import db
 from models import (
     CreateBatchResponse, 
     BatchStatusResponse, 
