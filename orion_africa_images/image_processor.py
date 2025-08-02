@@ -89,6 +89,12 @@ def extract_metadata(image_path: str) -> Dict[str, Any]:
             
             if exif_data:
                 log_info(f"Found {len(exif_data)} EXIF tags with PIL", image_path=image_path)
+                # Debug: Log first few tags to see what's available
+                tag_preview = []
+                for tag_id, value in list(exif_data.items())[:5]:
+                    tag_name = TAGS.get(tag_id, f"Unknown_{tag_id}")
+                    tag_preview.append(f"{tag_name}={value}")
+                log_debug(f"Sample EXIF tags: {', '.join(tag_preview)}", image_path=image_path)
             else:
                 log_warning("No EXIF data found with PIL", image_path=image_path)
             
@@ -106,13 +112,13 @@ def extract_metadata(image_path: str) -> Dict[str, Any]:
                         metadata["camera_model"] = str(value).strip()
                         metadata["device_model"] = str(value).strip()
                         log_success(f"Found device model: {metadata['device_model']}", image_path=image_path)
-                    elif tag == "DateTime":
+                    elif tag == "DateTime" or tag == "DateTimeOriginal" or tag == "CreateDate":
                         try:
                             metadata["timestamp"] = datetime.strptime(str(value), "%Y:%m:%d %H:%M:%S").isoformat()
                             log_success(f"Found timestamp: {metadata['timestamp']}", image_path=image_path)
-                        except:
+                        except Exception as e:
                             metadata["timestamp"] = str(value)
-                            log_warning(f"Raw timestamp format: {metadata['timestamp']}", image_path=image_path)
+                            log_warning(f"Raw timestamp format: {metadata['timestamp']} (parse error: {e})", image_path=image_path)
                     elif tag == "GPSInfo":
                         log_debug(f"Found GPS data: {value}", image_path=image_path)
                         gps_coords = extract_gps_coordinates(value)
@@ -147,18 +153,14 @@ def extract_metadata(image_path: str) -> Dict[str, Any]:
                             log_success(f"Found camera make via exifread: {metadata['camera_make']}", image_path=image_path)
                     
                     # Look for timestamp
-                    if not metadata["timestamp"] and "Image DateTime" in tag:
+                    if not metadata["timestamp"] and ("Image DateTime" in tag or "EXIF DateTimeOriginal" in tag or "Image CreateDate" in tag):
                         try:
                             metadata["timestamp"] = datetime.strptime(str(value), "%Y:%m:%d %H:%M:%S").isoformat()
                             log_success(f"Found timestamp via exifread: {metadata['timestamp']}", image_path=image_path)
-                        except:
+                        except Exception as e:
                             metadata["timestamp"] = str(value)
-                            log_warning(f"Raw timestamp via exifread: {metadata['timestamp']}", image_path=image_path)
+                            log_warning(f"Raw timestamp via exifread: {metadata['timestamp']} (parse error: {e})", image_path=image_path)
                     
-                    # Look for GPS data
-                    if 'GPS' in tag and not metadata["gps_coordinates"]:
-                        log_debug(f"Found GPS tag via exifread: {tag} = {value}", image_path=image_path)
-                        # GPS processing for exifread would be more complex
     
     except Exception as e:
         log_error(f"Error extracting metadata: {str(e)}", image_path=image_path)
@@ -238,8 +240,23 @@ def process_image(self, image_path: str) -> List[Dict[str, Any]]:
     try:
         log_info(f"Starting image processing for: {image_name}", task_id=task_id, image_path=image_path)
         
+        # Debug: Check working directory and file existence
+        current_dir = os.getcwd()
+        file_exists = os.path.exists(image_path)
+        log_debug(f"Celery worker working directory: {current_dir}", task_id=task_id, image_path=image_path)
+        log_debug(f"Image file exists: {file_exists}", task_id=task_id, image_path=image_path)
+        log_debug(f"Absolute image path: {os.path.abspath(image_path)}", task_id=task_id, image_path=image_path)
+        
+        if not file_exists:
+            log_error(f"Image file not found at path: {image_path}", task_id=task_id, image_path=image_path)
+            raise FileNotFoundError(f"Image file not found: {image_path}")
+        
         # Update task state
-        self.update_state(state='PROGRESS', meta={'status': 'Extracting metadata'})
+        try:
+            self.update_state(state='PROGRESS', meta={'status': 'Extracting metadata'})
+        except (ValueError, AttributeError):
+            # Handle test execution where task_id might be None
+            log_debug("Skipping update_state (test mode)", task_id=task_id, image_path=image_path)
         
         # Extract metadata
         metadata = extract_metadata(image_path)

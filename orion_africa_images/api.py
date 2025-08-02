@@ -97,8 +97,9 @@ def validate_file(file: UploadFile) -> bool:
 
 def save_uploaded_file(file: UploadFile, batch_id: str) -> str:
     """Save uploaded file to disk and return file path."""
-    # Create batch-specific directory
-    batch_dir = os.path.join("uploads", batch_id)
+    # Create batch-specific directory with absolute path
+    base_dir = os.path.join(os.path.dirname(__file__), "uploads")
+    batch_dir = os.path.join(base_dir, batch_id)
     os.makedirs(batch_dir, exist_ok=True)
     
     # Generate unique filename
@@ -106,9 +107,24 @@ def save_uploaded_file(file: UploadFile, batch_id: str) -> str:
     unique_filename = f"{uuid.uuid4()}{file_ext}"
     file_path = os.path.join(batch_dir, unique_filename)
     
-    # Save file
-    with open(file_path, "wb") as buffer:
-        shutil.copyfileobj(file.file, buffer)
+    # Save file - use read() to preserve EXIF data
+    try:
+        # Read the entire file content
+        file_content = file.file.read()
+        
+        # Write to disk in binary mode to preserve metadata
+        with open(file_path, "wb") as buffer:
+            buffer.write(file_content)
+        
+        # Reset file pointer for any subsequent operations
+        file.file.seek(0)
+        
+    except Exception as e:
+        # Fallback to original method if needed
+        print(f"Primary save method failed, using fallback: {e}")
+        file.file.seek(0)  # Reset pointer
+        with open(file_path, "wb") as buffer:
+            shutil.copyfileobj(file.file, buffer)
     
     # Check actual file size
     if os.path.getsize(file_path) > MAX_FILE_SIZE:
@@ -160,6 +176,18 @@ async def create_analysis_batch(
             file_path = save_uploaded_file(file, batch_id)
             file_paths.append(file_path)
             file_names.append(file.filename)
+            
+            # Debug: Quick EXIF check after upload
+            try:
+                from PIL import Image
+                with Image.open(file_path) as img:
+                    exif_data = img.getexif()
+                    if exif_data:
+                        print(f"✅ EXIF preserved: {file.filename} has {len(exif_data)} EXIF tags after upload")
+                    else:
+                        print(f"⚠️ EXIF missing: {file.filename} has no EXIF data after upload")
+            except Exception as e:
+                print(f"🔍 EXIF check error for {file.filename}: {e}")
         
         # Create Celery workflow
         # Step 1: Create a group of image processing tasks (parallel execution)
@@ -203,7 +231,7 @@ async def create_analysis_batch(
     except Exception as e:
         # Clean up files if something went wrong
         try:
-            batch_dir = os.path.join("uploads", batch_id)
+            batch_dir = os.path.join(os.path.dirname(__file__), "uploads", batch_id)
             if os.path.exists(batch_dir):
                 shutil.rmtree(batch_dir)
         except:
@@ -288,7 +316,7 @@ async def delete_batch(batch_id: str):
             celery_app.control.revoke(task_id, terminate=True)
         
         # Delete files
-        batch_dir = os.path.join("uploads", batch_id)
+        batch_dir = os.path.join(os.path.dirname(__file__), "uploads", batch_id)
         if os.path.exists(batch_dir):
             shutil.rmtree(batch_dir)
         
