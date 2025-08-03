@@ -23,7 +23,6 @@ numpy>=2.0.0,<2.3.0           # Numerical computing (compatible with OpenCV 4.9+
 # AI & COMPUTER VISION
 # ============================================================================
 ultralytics==8.1.0            # YOLOv8 object detection model
-torch>=2.2.0                  # PyTorch deep learning framework (for ultralytics)
 torchvision>=0.17.0           # Computer vision models and utilities
 opencv-python>=4.9.0          # Computer vision library
 Pillow==10.2.0                # Python Imaging Library (PIL)
