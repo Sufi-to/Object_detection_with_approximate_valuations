@@ -10,7 +10,7 @@ from typing import List, Dict, Any, Set
 from collections import defaultdict
 from orion_africa_images.celery_app import celery_app
 from orion_africa_images.config import get_phone_tier_score
-from orion_africa_images.log_utils import get_batch_logs, clear_batch_logs, log_info, log_success
+from orion_africa_images.log_utils import get_batch_logs, clear_batch_logs, log_info, log_success, log_error
 from orion_africa_images.database import db
 
 @celery_app.task(bind=True)
@@ -29,8 +29,24 @@ def generate_final_report(self, all_asset_records: List[List[Dict[str, Any]]], b
     try:
         log_info(f"Generating final report for batch: {batch_id}")
         
+        # Debug: Log what we received
+        log_info(f"Received all_asset_records type: {type(all_asset_records)}")
+        log_info(f"Received all_asset_records content: {all_asset_records}")
+        
+        # Validate input type
+        if isinstance(all_asset_records, str):
+            log_error(f"Received string instead of list: {all_asset_records}")
+            raise ValueError("Expected list of asset records, got string")
+        
+        if not isinstance(all_asset_records, list):
+            log_error(f"Expected list, got {type(all_asset_records)}: {all_asset_records}")
+            raise ValueError(f"Expected list of asset records, got {type(all_asset_records)}")
+        
         # Update task state
-        self.update_state(state='PROGRESS', meta={'status': 'Consolidating data'})
+        try:
+            self.update_state(state='PROGRESS', meta={'status': 'Consolidating data'})
+        except (ValueError, AttributeError):
+            log_info("Skipping update_state (test mode)")
         
         # Get all processing logs from workers
         processing_logs = get_batch_logs()
@@ -52,13 +68,19 @@ def generate_final_report(self, all_asset_records: List[List[Dict[str, Any]]], b
         log_info(f"Total assets from EXIF-verified images: {len(consolidated_assets)}")
         
         # Update task state
-        self.update_state(state='PROGRESS', meta={'status': 'Calculating features'})
+        try:
+            self.update_state(state='PROGRESS', meta={'status': 'Calculating features'})
+        except (ValueError, AttributeError):
+            log_info("Skipping update_state (test mode)")
         
         # Calculate all features
         features = calculate_all_features(consolidated_assets)
         
         # Update task state
-        self.update_state(state='PROGRESS', meta={'status': 'Formatting report'})
+        try:
+            self.update_state(state='PROGRESS', meta={'status': 'Formatting report'})
+        except (ValueError, AttributeError):
+            log_info("Skipping update_state (test mode)")
         
         # Organize logs by image for better readability
         logs_by_image = {}
@@ -120,7 +142,10 @@ def generate_final_report(self, all_asset_records: List[List[Dict[str, Any]]], b
         }
         
         # Update task state
-        self.update_state(state='SUCCESS', meta={'status': 'Report generated', 'total_value': features["total_asset_value"]})
+        try:
+            self.update_state(state='SUCCESS', meta={'status': 'Report generated', 'total_value': features["total_asset_value"]})
+        except (ValueError, AttributeError):
+            log_info("Skipping update_state (test mode)")
         
         log_success(f"Final report generated successfully - Total value: ${features['total_asset_value']}")
         
@@ -143,19 +168,59 @@ def generate_final_report(self, all_asset_records: List[List[Dict[str, Any]]], b
         return final_report
     
     except Exception as e:
+        log_error(f"Report generation failed: {str(e)}")
+        
         # Update batch status to failed if user_id is provided
         if user_id:
             try:
                 db.update_batch_status(batch_id, 'failed', str(e))
-            except Exception:
-                pass
+            except Exception as db_error:
+                log_error(f"Failed to update batch status in database: {db_error}")
         
-        # Update task state with error
-        self.update_state(
-            state='FAILURE',
-            meta={'status': 'Failed', 'error': str(e)}
-        )
-        raise e
+        # Create a minimal error report instead of failing completely
+        error_report = {
+            "batch_id": batch_id,
+            "analysis_timestamp": datetime.utcnow().isoformat(),
+            "status": "error",
+            "error_message": str(e),
+            "total_images_processed": len(all_asset_records) if all_asset_records else 0,
+            "images_with_exif_data": 0,
+            "images_without_exif_data": 0,
+            "total_assets_detected": 0,
+            "credit_features": get_empty_features(),
+            "raw_asset_data": [],
+            "processing_logs": {
+                "total_log_entries": 0,
+                "logs_by_image": {},
+                "general_logs": [],
+                "log_summary": {
+                    "info_count": 0,
+                    "warning_count": 0,
+                    "error_count": 1,
+                    "success_count": 0,
+                    "debug_count": 0
+                }
+            },
+            "summary": {
+                "unique_asset_types": 0,
+                "asset_categories_found": [],
+                "total_estimated_value": 0,
+                "has_location_data": False,
+                "devices_detected": [],
+                "exif_verification_rate": "0.0%",
+                "authenticity_verification": {
+                    "images_with_exif": 0,
+                    "images_without_exif": 0,
+                    "evaluation_policy": "Asset evaluation requires EXIF metadata for authenticity verification",
+                    "note": f"Report generation failed: {str(e)}"
+                }
+            }
+        }
+        
+        # For Celery compatibility, we should raise the exception rather than update_state with complex meta
+        # The error_report can be returned through the exception mechanism
+        log_error(f"Raising exception for Celery: {str(e)}")
+        raise Exception(f"Report generation failed: {str(e)}")
 
 def calculate_all_features(assets: List[Dict[str, Any]]) -> Dict[str, Any]:
     """Calculate all credit scoring features from consolidated asset data."""

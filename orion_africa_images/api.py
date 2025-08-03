@@ -11,12 +11,12 @@ from typing import List
 from fastapi import FastAPI, File, UploadFile, HTTPException, BackgroundTasks, Form
 from fastapi.responses import JSONResponse
 from celery import group, chain
-from celery_app import celery_app
+from orion_africa_images.celery_app import celery_app
 from orion_africa_images.image_processor import process_image
 from orion_africa_images.report_generator import generate_final_report
 from orion_africa_images.config import MAX_FILE_SIZE, ALLOWED_EXTENSIONS
 from orion_africa_images.database import db
-from models import (
+from orion_africa_images.models import (
     CreateBatchResponse, 
     BatchStatusResponse, 
     BatchDetailsResponse,
@@ -242,41 +242,96 @@ async def create_analysis_batch(
 @app.get("/analysis/batch/{batch_id}/status")
 async def get_batch_status(batch_id: str):
     """Get the status of a batch analysis."""
-    if batch_id not in batch_status:
-        raise HTTPException(status_code=404, detail="Batch not found")
-    
-    batch_info = batch_status[batch_id]
-    task_id = batch_info["task_id"]
-    
-    # Get task result
-    result = celery_app.AsyncResult(task_id)
-    
-    if result.ready():
-        if result.successful():
-            # Task completed successfully
-            final_report = result.result
-            batch_status[batch_id]["status"] = "completed"
-            batch_status[batch_id]["result"] = final_report
-            
+    try:
+        if batch_id not in batch_status:
+            raise HTTPException(status_code=404, detail="Batch not found")
+        
+        batch_info = batch_status[batch_id]
+        task_id = batch_info["task_id"]
+        
+        # Get task result with error handling
+        try:
+            result = celery_app.AsyncResult(task_id)
+        except Exception as e:
+            print(f"Error getting AsyncResult: {e}")
             return {
                 "batch_id": batch_id,
-                "status": "completed",
-                "progress": 100,
-                "result": final_report
+                "status": "error",
+                "error": f"Unable to retrieve task status: {str(e)}"
             }
+        
+        # Check if task is ready with error handling
+        try:
+            is_ready = result.ready()
+        except Exception as e:
+            print(f"Error checking if result is ready: {e}")
+            return {
+                "batch_id": batch_id,
+                "status": "error",
+                "error": f"Unable to check task status: {str(e)}"
+            }
+        
+        if is_ready:
+            # Check if task was successful with error handling
+            try:
+                is_successful = result.successful()
+            except Exception as e:
+                print(f"Error checking if result is successful: {e}")
+                return {
+                    "batch_id": batch_id,
+                    "status": "error",
+                    "error": f"Unable to determine task success: {str(e)}"
+                }
+            
+            try:
+                if is_successful:
+                    # Task completed successfully
+                    final_report = result.result
+                    batch_status[batch_id]["status"] = "completed"
+                    batch_status[batch_id]["result"] = final_report
+                    
+                    return {
+                        "batch_id": batch_id,
+                        "status": "completed",
+                        "progress": 100,
+                        "result": final_report
+                    }
+                else:
+                    # Task failed - get exception info carefully
+                    error_msg = "Task failed"
+                    try:
+                        # Check if result.result is accessible
+                        if hasattr(result, 'result') and result.result is not None:
+                            error_msg = str(result.result)
+                        elif hasattr(result, 'traceback') and result.traceback:
+                            error_msg = f"Task failed with traceback: {result.traceback}"
+                        else:
+                            error_msg = f"Task failed with state: {result.state}"
+                    except Exception as exc_e:
+                        error_msg = f"Task failed (error accessing result): {str(exc_e)}"
+                    
+                    batch_status[batch_id]["status"] = "failed"
+                    batch_status[batch_id]["error"] = error_msg
+                    
+                    return {
+                        "batch_id": batch_id,
+                        "status": "failed",
+                        "error": error_msg
+                    }
+            except Exception as e:
+                print(f"Error processing task result: {e}")
+                return {
+                    "batch_id": batch_id,
+                    "status": "error",
+                    "error": f"Error processing result: {str(e)}"
+                }
         else:
-            # Task failed
-            batch_status[batch_id]["status"] = "failed"
-            batch_status[batch_id]["error"] = str(result.result)
-            
-            return {
-                "batch_id": batch_id,
-                "status": "failed",
-                "error": str(result.result)
-            }
-    else:
-        # Task still in progress
-        progress_info = result.info if result.info else {}
+            # Task still in progress
+            try:
+                progress_info = result.info if result.info else {}
+            except Exception as e:
+                print(f"Error getting task info: {e}")
+                progress_info = {}
         
         return {
             "batch_id": batch_id,
@@ -284,6 +339,13 @@ async def get_batch_status(batch_id: str):
             "progress": progress_info.get("progress", 0),
             "current_step": progress_info.get("status", "Starting..."),
             "total_files": batch_info["total_files"]
+        }
+    except Exception as e:
+        print(f"Error in get_batch_status: {e}")
+        return {
+            "batch_id": batch_id,
+            "status": "error",
+            "error": f"Unexpected error: {str(e)}"
         }
 
 @app.get("/analysis/batch/{batch_id}/result")
