@@ -59,6 +59,57 @@ class CreditFeatures(BaseModel):
     asset_concentration_score: float
     average_detection_confidence: float
 
+class SimplifiedCreditFeatures(BaseModel):
+    """Simplified model for credit scoring features."""
+    total_asset_value: float = 0.0
+    asset_categories: Dict[str, int] = {}
+    has_high_value_assets: bool = False
+    high_value_asset_count: int = 0
+    average_asset_condition: float = 0.0
+    primary_device_model: Optional[str] = None
+    asset_to_device_ratio: float = 0.0
+    average_detection_confidence: float = 0.0
+
+class SimplifiedDetectedAsset(BaseModel):
+    """Simplified model for a detected asset without redundant fields."""
+    asset_type: str
+    asset_category: str
+    estimated_value: float
+    condition_score: float
+    detection_confidence: float
+    image_source: str
+    timestamp: Optional[str] = None
+
+class SimplifiedAnalysisResult(BaseModel):
+    """Simplified analysis result without redundant processing data."""
+    total_assets_detected: int
+    exif_verification_rate: str
+    credit_features: SimplifiedCreditFeatures
+    detected_assets: List[SimplifiedDetectedAsset]
+    unique_asset_types: int
+    asset_categories_found: List[str]
+    has_location_data: bool
+    devices_detected: List[str]
+
+class CleanBatchResponse(BaseModel):
+    """Clean, minimal batch response without redundancy."""
+    batch_id: str
+    user_id: str
+    status: str
+    total_files: int
+    completed_at: Optional[datetime] = None
+    analysis_result: Optional[SimplifiedAnalysisResult] = None
+    location_stability_score: float
+    primary_device_model: Optional[str]
+    primary_device_tier_score: int
+    unique_devices_count: int
+    asset_to_device_ratio: float
+    image_span_days: int
+    images_per_day: float
+    has_recent_images: bool
+    asset_concentration_score: float
+    average_detection_confidence: float
+
 class AnalysisResult(BaseModel):
     """Model for complete analysis result."""
     result_id: int

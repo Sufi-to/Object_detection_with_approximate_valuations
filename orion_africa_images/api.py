@@ -22,7 +22,11 @@ from orion_africa_images.models import (
     BatchDetailsResponse,
     UserStatistics,
     DetectedAsset,
-    AnalysisResult
+    AnalysisResult,
+    CleanBatchResponse,
+    SimplifiedAnalysisResult,
+    SimplifiedDetectedAsset,
+    SimplifiedCreditFeatures
 )
 
 @asynccontextmanager
@@ -454,6 +458,68 @@ async def get_batch_details(batch_id: str, user_id: str = None):
         raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to retrieve batch details: {str(e)}")
+
+@app.get("/analysis/batch/{batch_id}/clean")
+async def get_clean_batch_result(batch_id: str, user_id: str = None):
+    """Get a clean, minimal batch result without redundant data."""
+    try:
+        batch_details = db.get_batch_details(batch_id, user_id)
+        if not batch_details:
+            raise HTTPException(status_code=404, detail="Batch not found")
+        
+        clean_response = {
+            "batch_id": batch_details["batch_id"],
+            "user_id": batch_details["user_id"],
+            "status": batch_details["status"],
+            "total_files": batch_details["total_files"],
+            "completed_at": batch_details.get("completed_at")
+        }
+        
+        # If analysis result exists, create simplified version
+        if batch_details.get('analysis_result'):
+            result = batch_details['analysis_result']
+            
+            # Create simplified detected assets (remove redundant fields)
+            simplified_assets = []
+            if 'detected_assets' in result and result['detected_assets']:
+                for asset in result['detected_assets']:
+                    simplified_assets.append({
+                        "asset_type": asset.get("asset_type"),
+                        "asset_category": asset.get("asset_category"),
+                        "estimated_value": asset.get("estimated_value"),
+                        "condition_score": asset.get("condition_score"),
+                        "detection_confidence": asset.get("detection_confidence"),
+                        "image_source": asset.get("image_source"),
+                        "timestamp": asset.get("timestamp")
+                    })
+            
+            # Get core data without duplication
+            processing_summary = result.get('processing_summary', {})
+            credit_features = result.get('credit_features', {})
+            
+            # Create simplified credit features (only key fields)
+            simplified_credit_features = {
+                "total_asset_value": credit_features.get("total_asset_value", 0.0),
+                "asset_categories": credit_features.get("asset_categories", {}),
+                "has_high_value_assets": credit_features.get("has_high_value_assets", False),
+                "primary_device_model": credit_features.get("primary_device_model"),
+                "average_detection_confidence": credit_features.get("average_detection_confidence", 0.0)
+            }
+            
+            clean_response["analysis_result"] = {
+                "total_assets_detected": result.get("total_assets_detected", 0),
+                "exif_verification_rate": result.get("exif_verification_rate", "0.0%"),
+                "credit_features": simplified_credit_features,
+                "detected_assets": simplified_assets,
+                "asset_categories_found": processing_summary.get("asset_categories_found", []),
+                "devices_detected": processing_summary.get("devices_detected", [])
+            }
+        
+        return clean_response
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to retrieve clean batch result: {str(e)}")
 
 if __name__ == "__main__":
     import uvicorn
