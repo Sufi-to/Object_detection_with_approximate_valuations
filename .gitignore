@@ -48,6 +48,10 @@ Thumbs.db
 # Application specific
 orion_africa_images/uploads/*/
 orion_africa_images/__pycache__/
+*.db
+dump.rdb
+celery.pid
+*.log
 *.log
 *.pid
 *.sock
