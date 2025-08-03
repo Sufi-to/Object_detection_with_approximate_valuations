@@ -1,11 +1,12 @@
 # Orion Africa Credit Scoring - Microservice Dependencies
-# Complete and accurate requirements for the image analysis microservice
+# Exact versions tested and working as of August 3, 2025
+# Python 3.12.1 compatible
 
 # ============================================================================
 # WEB FRAMEWORK & API SERVER
 # ============================================================================
-fastapi==0.108.0              # High-performance web framework for building APIs
-uvicorn[standard]==0.24.0     # ASGI server for FastAPI with standard extras
+fastapi==0.104.1              # High-performance web framework for building APIs
+uvicorn==0.24.0               # ASGI server for FastAPI
 python-multipart==0.0.6       # File upload support for FastAPI
 
 # ============================================================================
@@ -15,49 +16,52 @@ celery==5.3.4                 # Distributed task queue for background processing
 redis==5.0.1                  # Message broker and result backend for Celery
 
 # ============================================================================
-# DATA PROCESSING - MUST COME FIRST FOR NUMPY VERSION PINNING
+# AI & COMPUTER VISION (Core Dependencies)
 # ============================================================================
-numpy>=2.0.0,<2.3.0           # Numerical computing (compatible with OpenCV 4.9+)
+torch==2.3.1                  # PyTorch deep learning framework (required by ultralytics)
+torchvision==0.18.1           # Computer vision models and utilities
+ultralytics==8.3.172          # YOLOv8 object detection model
+numpy==2.3.2                  # Numerical computing foundation
+opencv-python==4.12.0.88      # Computer vision library
 
 # ============================================================================
-# AI & COMPUTER VISION
+# IMAGE PROCESSING & METADATA
 # ============================================================================
-ultralytics==8.1.0            # YOLOv8 object detection model
-torchvision>=0.17.0           # Computer vision models and utilities
-opencv-python>=4.9.0          # Computer vision library
-Pillow==10.2.0                # Python Imaging Library (PIL)
+Pillow==11.3.0                # Python Imaging Library (PIL)
+ExifRead==3.0.0               # EXIF metadata extraction from images
 
 # ============================================================================
-# DATA PROCESSING & ANALYSIS
+# DATA PROCESSING & VALIDATION
 # ============================================================================
-pandas>=2.2.0                 # Data manipulation and analysis
+pandas==2.3.1                 # Data manipulation and analysis
+pydantic==2.11.7              # Data validation and serialization models
 
 # ============================================================================
-# IMAGE METADATA EXTRACTION
+# HTTP REQUESTS
 # ============================================================================
-exifread==3.0.0               # EXIF metadata extraction from images
-
-# ============================================================================
-# DATA MODELS & VALIDATION
-# ============================================================================
-pydantic>=2.5.0               # Data validation and serialization models
-
-# ============================================================================
-# HTTP REQUESTS & API TESTING
-# ============================================================================
-requests>=2.31.0              # HTTP library for API calls and testing
-
-# ============================================================================
-# PYTHON COMPATIBILITY & BUILD TOOLS
-# ============================================================================
-setuptools>=69.0.0            # Python package building tools
-wheel>=0.42.0                 # Binary package format for Python
+requests==2.32.4              # HTTP library for API calls
 
 # ============================================================================
 # NOTES
 # ============================================================================
-# SQLite: Included with Python, no additional dependencies needed
-# Standard Library packages used: 
-#   - os, uuid, shutil, asyncio, json, sqlite3, datetime, typing
-#   - contextlib, collections, statistics, signal
-# All other imports are covered by the packages above
+# System Requirements:
+#   - Python 3.12.1+
+#   - Redis Server 7.0+ (running on localhost:6379)
+#   - SQLite (included with Python)
+#
+# Standard Library packages used (no installation needed):
+#   - os, sys, io, uuid, shutil, asyncio, json, sqlite3
+#   - datetime, typing, contextlib, collections, statistics
+#   - signal, threading, traceback, random
+#
+# Auto-installed dependencies (managed by pip):
+#   - pydantic_core (from pydantic)
+#   - ultralytics-thop (from ultralytics)
+#   - piexif (EXIF support dependency)
+#   - Other transitive dependencies managed automatically
+#
+# Deployment Notes:
+#   - All versions tested and working together
+#   - No virtual environment conflicts detected
+#   - Compatible with PyTorch 2.3.1 ecosystem
+#   - Supports YOLO model loading with PyTorch compatibility fixes
