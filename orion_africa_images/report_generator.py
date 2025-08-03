@@ -10,7 +10,7 @@ from typing import List, Dict, Any, Set
 from collections import defaultdict
 from orion_africa_images.celery_app import celery_app
 from orion_africa_images.config import get_phone_tier_score
-from orion_africa_images.log_utils import get_batch_logs, clear_batch_logs, log_info, log_success, log_error
+from orion_africa_images.log_utils import get_batch_logs, clear_batch_logs, log_info, log_success, log_error, log_warning
 from orion_africa_images.database import db
 
 @celery_app.task(bind=True)
@@ -57,11 +57,42 @@ def generate_final_report(self, all_asset_records: List[List[Dict[str, Any]]], b
         images_with_exif = 0
         images_without_exif = 0
         
-        for image_assets in all_asset_records:
-            if image_assets:  # If image has assets (meaning EXIF data was present)
-                consolidated_assets.extend(image_assets)
-                images_with_exif += 1
-            else:  # Empty list means no EXIF data, so no assets valued
+        for i, image_assets in enumerate(all_asset_records):
+            log_info(f"Processing image {i}: type={type(image_assets)}, content={image_assets}")
+            
+            # Handle different data types that might be returned
+            if isinstance(image_assets, str):
+                log_warning(f"Image {i} returned string instead of list: {image_assets}")
+                images_without_exif += 1
+                continue
+            elif isinstance(image_assets, Exception):
+                log_warning(f"Image {i} returned exception: {image_assets}")
+                images_without_exif += 1
+                continue
+            elif isinstance(image_assets, dict):
+                log_warning(f"Image {i} returned dict instead of list: {image_assets}")
+                # Try to convert single dict to list
+                if image_assets.get('asset_type'):
+                    consolidated_assets.append(image_assets)
+                    images_with_exif += 1
+                else:
+                    images_without_exif += 1
+                continue
+            elif image_assets and isinstance(image_assets, list):
+                # Check if all items in the list are valid dictionaries
+                valid_assets = []
+                for asset in image_assets:
+                    if isinstance(asset, dict) and asset.get('asset_type'):
+                        valid_assets.append(asset)
+                    else:
+                        log_warning(f"Invalid asset in list: {type(asset)} - {asset}")
+                
+                if valid_assets:
+                    consolidated_assets.extend(valid_assets)
+                    images_with_exif += 1
+                else:
+                    images_without_exif += 1
+            else:  # Empty list or None means no EXIF data, so no assets valued
                 images_without_exif += 1
         
         log_info(f"Processing results: {images_with_exif} images with EXIF, {images_without_exif} without EXIF")
@@ -228,17 +259,58 @@ def calculate_all_features(assets: List[Dict[str, Any]]) -> Dict[str, Any]:
     if not assets:
         return get_empty_features()
     
+    # Validate that all assets are dictionaries
+    valid_assets = []
+    for i, asset in enumerate(assets):
+        if isinstance(asset, dict):
+            valid_assets.append(asset)
+        else:
+            log_warning(f"Skipping invalid asset at index {i}: {type(asset)} - {asset}")
+    
+    if not valid_assets:
+        log_warning("No valid assets found after filtering")
+        return get_empty_features()
+    
+    log_info(f"Processing {len(valid_assets)} valid assets out of {len(assets)} total")
+    
     features = {}
     
     # 1. Total Asset Value
-    features["total_asset_value"] = sum(asset.get("estimated_value", 0) for asset in assets)
+    total_value = 0
+    for asset in valid_assets:
+        try:
+            value = asset.get("estimated_value", 0)
+            if isinstance(value, (int, float)):
+                total_value += value
+            else:
+                log_warning(f"Invalid estimated_value type: {type(value)} - {value}")
+        except Exception as e:
+            log_warning(f"Error processing asset value: {e}")
+    
+    features["total_asset_value"] = total_value
     
     # 2. Asset Diversity Score (number of unique asset types)
-    unique_assets = set(asset["asset_type"] for asset in assets)
+    unique_assets = set()
+    for asset in valid_assets:
+        try:
+            asset_type = asset.get("asset_type", "unknown")
+            if isinstance(asset_type, str):
+                unique_assets.add(asset_type)
+        except Exception as e:
+            log_warning(f"Error processing asset type: {e}")
+    
     features["asset_diversity_score"] = len(unique_assets)
     
     # 3. Asset Category Analysis
-    categories = [asset["asset_category"] for asset in assets]
+    categories = []
+    for asset in valid_assets:
+        try:
+            category = asset.get("asset_category", "Other")
+            if isinstance(category, str):
+                categories.append(category)
+        except Exception as e:
+            log_warning(f"Error processing asset category: {e}")
+    
     category_counts = defaultdict(int)
     for category in categories:
         category_counts[category] += 1
@@ -258,19 +330,35 @@ def calculate_all_features(assets: List[Dict[str, Any]]) -> Dict[str, Any]:
     features["has_property_asset"] = "Property" in categories
     
     # 8. High-Value Asset Indicator (assets worth > $1000)
-    high_value_assets = [asset for asset in assets if asset.get("estimated_value", 0) > 1000]
+    high_value_assets = []
+    for asset in valid_assets:
+        try:
+            value = asset.get("estimated_value", 0)
+            if isinstance(value, (int, float)) and value > 1000:
+                high_value_assets.append(asset)
+        except Exception as e:
+            log_warning(f"Error processing high-value asset: {e}")
+    
     features["has_high_value_assets"] = len(high_value_assets) > 0
     features["high_value_asset_count"] = len(high_value_assets)
     
     # 9. Asset Condition Score (average)
-    condition_scores = [asset.get("condition_score", 0) for asset in assets if asset.get("condition_score")]
+    condition_scores = []
+    for asset in valid_assets:
+        try:
+            score = asset.get("condition_score")
+            if score and isinstance(score, (int, float)):
+                condition_scores.append(score)
+        except Exception as e:
+            log_warning(f"Error processing condition score: {e}")
+    
     features["average_asset_condition"] = round(statistics.mean(condition_scores), 2) if condition_scores else 0
     
     # 10. Location Stability Score
-    features["location_stability_score"] = calculate_location_stability(assets)
+    features["location_stability_score"] = calculate_location_stability(valid_assets)
     
     # 11. Device Analysis
-    device_info = analyze_devices(assets)
+    device_info = analyze_devices(valid_assets)
     features.update(device_info)
     
     # 12. Asset to Device Ratio
@@ -281,13 +369,21 @@ def calculate_all_features(assets: List[Dict[str, Any]]) -> Dict[str, Any]:
         features["asset_to_device_ratio"] = 0
     
     # 13. Temporal Analysis
-    features.update(analyze_temporal_patterns(assets))
+    features.update(analyze_temporal_patterns(valid_assets))
     
     # 14. Asset Concentration (Gini-like coefficient)
-    features["asset_concentration_score"] = calculate_asset_concentration(assets)
+    features["asset_concentration_score"] = calculate_asset_concentration(valid_assets)
     
     # 15. Detection Confidence Score
-    confidence_scores = [asset.get("detection_confidence", 0) for asset in assets if asset.get("detection_confidence")]
+    confidence_scores = []
+    for asset in valid_assets:
+        try:
+            confidence = asset.get("detection_confidence")
+            if confidence and isinstance(confidence, (int, float)):
+                confidence_scores.append(confidence)
+        except Exception as e:
+            log_warning(f"Error processing detection confidence: {e}")
+    
     features["average_detection_confidence"] = round(statistics.mean(confidence_scores), 3) if confidence_scores else 0
     
     return features
