@@ -23,6 +23,26 @@ from orion_africa_images.config import (
 )
 from orion_africa_images.log_utils import log_info, log_warning, log_error, log_success, log_debug
 
+def safe_log_value(value):
+    """Safely convert a value to string for logging, avoiding binary data."""
+    if isinstance(value, bytes):
+        return f"<binary data: {len(value)} bytes>"
+    elif isinstance(value, str):
+        # Check if string contains binary-like content
+        try:
+            value.encode('ascii')
+            return value if len(value) <= 100 else value[:100] + "..."
+        except UnicodeEncodeError:
+            return f"<non-ascii string: {len(value)} chars>"
+    else:
+        try:
+            str_val = str(value)
+            if len(str_val) > 100:
+                return str_val[:100] + "..."
+            return str_val
+        except:
+            return f"<unprintable: {type(value).__name__}>"
+
 # Load YOLO model (will be cached after first load)
 yolo_model = None
 
@@ -119,7 +139,8 @@ def extract_metadata(image_path: str) -> Dict[str, Any]:
                 tag_preview = []
                 for tag_id, value in list(exif_data.items())[:5]:
                     tag_name = TAGS.get(tag_id, f"Unknown_{tag_id}")
-                    tag_preview.append(f"{tag_name}={value}")
+                    safe_value = safe_log_value(value)
+                    tag_preview.append(f"{tag_name}={safe_value}")
                 log_debug(f"Sample EXIF tags: {', '.join(tag_preview)}", image_path=image_path)
             else:
                 log_warning("No EXIF data found with PIL", image_path=image_path)
@@ -167,7 +188,8 @@ def extract_metadata(image_path: str) -> Dict[str, Any]:
                     log_warning("No exifread tags found", image_path=image_path)
                 
                 for tag, value in tags.items():
-                    log_debug(f"exifread tag: {tag} = {value}", image_path=image_path)
+                    safe_value = safe_log_value(value)
+                    log_debug(f"exifread tag: {tag} = {safe_value}", image_path=image_path)
                     
                     # Look for camera/device model
                     if not metadata["device_model"]:
@@ -193,7 +215,12 @@ def extract_metadata(image_path: str) -> Dict[str, Any]:
         import traceback
         traceback.print_exc()
     
-    log_info(f"Final metadata: {metadata}", image_path=image_path)
+    # Create a safe version of metadata for logging
+    safe_metadata = {}
+    for key, value in metadata.items():
+        safe_metadata[key] = safe_log_value(value)
+    
+    log_info(f"Final metadata: {safe_metadata}", image_path=image_path)
     return metadata
 
 def detect_objects(image_path: str) -> List[Dict[str, Any]]:
