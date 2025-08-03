@@ -31,15 +31,41 @@ def get_yolo_model():
     global yolo_model
     if yolo_model is None:
         try:
+            log_info("Attempting to load YOLO model")
             # Try to load with safe defaults first
-            yolo_model = YOLO(YOLO_MODEL_PATH)
+            model_path = os.path.abspath(YOLO_MODEL_PATH)
+            log_info(f"Loading YOLO model from: {model_path}")
+            log_info(f"Model file exists: {os.path.exists(model_path)}")
+            
+            yolo_model = YOLO(model_path)
+            log_success(f"YOLO model loaded successfully from {model_path}")
+            
+            # Test the model with a simple validation
+            log_info(f"YOLO model names sample: {list(yolo_model.names.values())[:10]}")
+            
         except Exception as e:
-            print(f"Standard YOLO loading failed: {e}")
-            # Fallback: Add safe globals for PyTorch 2.6+ compatibility
-            import torch
-            from ultralytics.nn.tasks import DetectionModel
-            torch.serialization.add_safe_globals([DetectionModel])
-            yolo_model = YOLO(YOLO_MODEL_PATH)
+            log_warning(f"Standard YOLO loading failed: {e}")
+            try:
+                # Fallback: Add safe globals for PyTorch 2.6+ compatibility
+                import torch
+                log_info("Attempting PyTorch compatibility fix")
+                torch.serialization.add_safe_globals([
+                    torch.nn.modules.container.Sequential,
+                    torch.nn.modules.conv.Conv2d,
+                    torch.nn.modules.batchnorm.BatchNorm2d,
+                    torch.nn.modules.activation.SiLU,
+                    torch.nn.modules.pooling.AdaptiveAvgPool2d,
+                    torch.nn.modules.linear.Linear
+                ])
+                from ultralytics.nn.tasks import DetectionModel
+                torch.serialization.add_safe_globals([DetectionModel])
+                yolo_model = YOLO(YOLO_MODEL_PATH)
+                log_success(f"YOLO model loaded with PyTorch compatibility fix")
+            except Exception as e2:
+                log_error(f"Failed to load YOLO model even with compatibility fix: {e2}")
+                log_warning("Continuing without object detection - EXIF data will still be processed")
+                yolo_model = None  # Set to None instead of raising error
+                return None
     return yolo_model
 
 def extract_gps_coordinates(gps_info: Dict) -> Optional[Tuple[float, float]]:
@@ -175,7 +201,15 @@ def detect_objects(image_path: str) -> List[Dict[str, Any]]:
     try:
         log_info("Loading YOLO model", image_path=image_path)
         model = get_yolo_model()
+        
+        if model is None:
+            log_warning("YOLO model not available - skipping object detection", image_path=image_path)
+            return []
+        
+        log_info(f"YOLO model loaded successfully from {YOLO_MODEL_PATH}", image_path=image_path)
         log_info("Running YOLO inference", image_path=image_path)
+        
+        # Run inference with debug info
         results = model(image_path, conf=CONFIDENCE_THRESHOLD)
         log_success("YOLO inference completed", image_path=image_path)
         
@@ -183,9 +217,11 @@ def detect_objects(image_path: str) -> List[Dict[str, Any]]:
         
         for result in results:
             boxes = result.boxes
+            log_debug(f"Result boxes: {boxes}", image_path=image_path)
+            
             if boxes is not None:
                 log_info(f"Found {len(boxes)} objects", image_path=image_path)
-                for box in boxes:
+                for i, box in enumerate(boxes):
                     # Get class name
                     class_id = int(box.cls[0])
                     class_name = model.names[class_id]
@@ -199,7 +235,25 @@ def detect_objects(image_path: str) -> List[Dict[str, Any]]:
                         "bbox": box.xyxy[0].tolist()  # Bounding box coordinates
                     })
             else:
-                log_warning("No objects detected", image_path=image_path)
+                log_warning("YOLO returned None for boxes", image_path=image_path)
+        
+        # Also test with lower confidence to see if anything is being filtered
+        if not detected_objects:
+            log_info("No objects detected with standard threshold, testing with lower threshold", image_path=image_path)
+            try:
+                low_conf_results = model(image_path, conf=0.1)
+                for result in low_conf_results:
+                    if result.boxes is not None:
+                        log_info(f"Lower threshold found {len(result.boxes)} objects", image_path=image_path)
+                        for box in result.boxes:
+                            class_id = int(box.cls[0])
+                            class_name = model.names[class_id]
+                            confidence = float(box.conf[0])
+                            log_info(f"Low conf detection: {class_name} (confidence: {confidence:.3f})", image_path=image_path)
+                    else:
+                        log_warning("Even with lower threshold, no objects detected", image_path=image_path)
+            except Exception as low_conf_error:
+                log_error(f"Low confidence test failed: {low_conf_error}", image_path=image_path)
         
         log_info(f"Total objects detected: {len(detected_objects)}", image_path=image_path)
         return detected_objects
@@ -240,15 +294,31 @@ def process_image(self, image_path: str) -> List[Dict[str, Any]]:
     try:
         log_info(f"Starting image processing for: {image_name}", task_id=task_id, image_path=image_path)
         
+        # Ensure we have an absolute path that exists
+        if not os.path.isabs(image_path):
+            # If relative path, try resolving from different base directories
+            possible_paths = [
+                image_path,  # Try as-is first
+                os.path.join(os.getcwd(), image_path),  # From current working directory
+                os.path.abspath(image_path),  # Absolute resolution
+            ]
+            
+            for test_path in possible_paths:
+                if os.path.exists(test_path):
+                    image_path = test_path
+                    log_info(f"Resolved image path to: {image_path}", task_id=task_id, image_path=image_path)
+                    break
+        
         # Debug: Check working directory and file existence
         current_dir = os.getcwd()
         file_exists = os.path.exists(image_path)
         log_debug(f"Celery worker working directory: {current_dir}", task_id=task_id, image_path=image_path)
         log_debug(f"Image file exists: {file_exists}", task_id=task_id, image_path=image_path)
-        log_debug(f"Absolute image path: {os.path.abspath(image_path)}", task_id=task_id, image_path=image_path)
+        log_debug(f"Final image path: {image_path}", task_id=task_id, image_path=image_path)
         
         if not file_exists:
             log_error(f"Image file not found at path: {image_path}", task_id=task_id, image_path=image_path)
+            log_error(f"Working directory: {current_dir}", task_id=task_id, image_path=image_path)
             raise FileNotFoundError(f"Image file not found: {image_path}")
         
         # Update task state
@@ -289,37 +359,36 @@ def process_image(self, image_path: str) -> List[Dict[str, Any]]:
         if not has_exif_data:
             log_error(f"No EXIF data found - skipping asset valuation for authenticity", task_id=task_id, image_path=image_path)
             log_warning("Required EXIF fields missing: device_model, camera_make, timestamp, gps_coordinates", task_id=task_id, image_path=image_path)
-            self.update_state(state='SUCCESS', meta={
-                'status': 'No EXIF data - asset evaluation skipped', 
-                'assets_found': 0,
-                'exif_verified': False,
-                'reason': 'Missing EXIF metadata required for authenticity verification. Asset evaluation requires verifiable image metadata.'
-            })
             return []  # Return empty list - no assets valued without EXIF proof
         
         # Update task state
-        self.update_state(state='PROGRESS', meta={'status': 'Detecting objects'})
+        try:
+            self.update_state(state='PROGRESS', meta={'status': 'Detecting objects'})
+        except (ValueError, AttributeError):
+            log_debug("Skipping update_state (test mode)", task_id=task_id, image_path=image_path)
         
         # Detect objects
         detected_objects = detect_objects(image_path)
         
         if not detected_objects:
             log_warning(f"No objects detected", task_id=task_id, image_path=image_path)
-            self.update_state(state='SUCCESS', meta={
-                'status': 'No objects detected', 
-                'assets_found': 0
-            })
             return []
         
         # Update task state
-        self.update_state(state='PROGRESS', meta={'status': 'Counting assets'})
+        try:
+            self.update_state(state='PROGRESS', meta={'status': 'Counting assets'})
+        except (ValueError, AttributeError):
+            log_debug("Skipping update_state (test mode)", task_id=task_id, image_path=image_path)
         
         # Count assets
         asset_counts = count_assets(detected_objects)
         log_info(f"Asset counts: {asset_counts}", task_id=task_id, image_path=image_path)
         
         # Update task state
-        self.update_state(state='PROGRESS', meta={'status': 'Structuring data'})
+        try:
+            self.update_state(state='PROGRESS', meta={'status': 'Structuring data'})
+        except (ValueError, AttributeError):
+            log_debug("Skipping update_state (test mode)", task_id=task_id, image_path=image_path)
         
         # Create structured asset records (only if EXIF data exists)
         asset_records = []
@@ -350,8 +419,6 @@ def process_image(self, image_path: str) -> List[Dict[str, Any]]:
             asset_records.append(asset_record)
             log_success(f"Valued asset: {object_name} = ${asset_record['estimated_value']} (EXIF verified)", task_id=task_id, image_path=image_path)
         
-        # Update task state
-        self.update_state(state='SUCCESS', meta={'status': 'Complete', 'assets_found': len(asset_records)})
         log_success(f"Processing complete - {len(asset_records)} assets valued", task_id=task_id, image_path=image_path)
         
         return asset_records
@@ -359,8 +426,11 @@ def process_image(self, image_path: str) -> List[Dict[str, Any]]:
     except Exception as e:
         log_error(f"Processing failed: {str(e)}", task_id=task_id, image_path=image_path)
         # Update task state with error
-        self.update_state(
-            state='FAILURE',
-            meta={'status': 'Failed', 'error': str(e)}
-        )
+        try:
+            self.update_state(
+                state='FAILURE',
+                meta={'status': 'Failed', 'error': str(e)}
+            )
+        except (ValueError, AttributeError):
+            log_debug("Skipping update_state (test mode)", task_id=task_id, image_path=image_path)
         raise e

@@ -2,6 +2,7 @@
 Configuration module for the image analysis microservice.
 Contains all business logic mappings and system settings.
 """
+import os
 import random
 from typing import Dict, List, Tuple
 
@@ -140,10 +141,8 @@ PHONE_TIER_SCORES = {
 REDIS_URL = "redis://localhost:6379/0"
 
 # YOLO Model Configuration
-YOLO_MODEL_PATH = "yolov8n.pt"  # Will download automatically if not present
-CONFIDENCE_THRESHOLD = 0.5
-
-# Detection Settings
+# Use absolute path for YOLO model to ensure Celery workers can find it
+YOLO_MODEL_PATH = os.path.join(os.path.dirname(os.path.dirname(__file__)), "yolov8n.pt")
 CONFIDENCE_THRESHOLD = 0.5
 
 def get_asset_category(object_name: str) -> str:
