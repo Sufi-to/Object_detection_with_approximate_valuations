@@ -2,10 +2,11 @@
 Celery application configuration.
 This sets up the task queue system for background processing.
 """
+import os
 from celery import Celery
 
-# Redis URL for broker and backend
-REDIS_URL = "redis://localhost:6379"
+# Redis URL for broker and backend - use environment variable for Docker
+REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379")
 
 # Create Celery app
 celery_app = Celery(

@@ -10,7 +10,7 @@ from typing import List, Dict, Any, Optional
 from contextlib import contextmanager
 
 # Database file path
-DATABASE_PATH = os.path.join(os.path.dirname(__file__), "orion_credit_scoring.db")
+DATABASE_PATH = os.path.join("/app/data", "orion_credit_scoring.db")
 
 class DatabaseManager:
     """Manages database operations for the credit scoring system."""
