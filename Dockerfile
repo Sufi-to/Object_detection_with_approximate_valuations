@@ -5,18 +5,21 @@ FROM python:3.12-slim
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
 ENV DEBIAN_FRONTEND=noninteractive
+ENV QT_QPA_PLATFORM=offscreen
+ENV DISPLAY=:99
+ENV DATABASE_PATH=/app/data/orion_credit_scoring.db
 
-# Install system dependencies for OpenCV, image processing, and general requirements
+# Install system dependencies for OpenCV in headless mode
 RUN apt-get update && apt-get install -y \
     # OpenCV dependencies
-    libgl1-mesa-glx \
     libglib2.0-0 \
-    libsm6 \
-    libxext6 \
-    libxrender-dev \
     libgomp1 \
     libfontconfig1 \
-    libice6 \
+    # OpenGL/Graphics libraries for OpenCV (minimal set)
+    libgl1 \
+    libglu1-mesa \
+    libxext6 \
+    libxrender1 \
     # Additional system tools
     curl \
     wget \
@@ -37,14 +40,20 @@ RUN pip install --no-cache-dir --upgrade pip \
 COPY orion_africa_images/ ./orion_africa_images/
 COPY yolov8n.pt ./
 
-# Create directories for uploads and temp files
-RUN mkdir -p /app/uploads /app/temp /app/orion_africa_images/uploads /app/data \
-    && chmod 755 /app/uploads /app/temp /app/orion_africa_images/uploads /app/data
+# Create non-root user for security first
+RUN groupadd --gid 1000 appuser && \
+    useradd --create-home --shell /bin/bash --uid 1000 --gid 1000 appuser
 
-# Create non-root user for security
-RUN useradd --create-home --shell /bin/bash --uid 1000 appuser \
-    && chown -R appuser:appuser /app
+# Create directories and set ownership in one step
+RUN mkdir -p /app/uploads /app/temp /app/orion_africa_images/uploads /app/data \
+    && chown -R appuser:appuser /app \
+    && chmod -R 755 /app
+
+# Switch to non-root user
 USER appuser
+
+# Verify write permissions
+RUN test -w /app/data || (echo "ERROR: /app/data not writable" && exit 1)
 
 # Expose port
 EXPOSE 8000

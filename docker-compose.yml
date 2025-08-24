@@ -18,19 +18,24 @@ services:
   # FastAPI Web Application
   web:
     build: .
+    user: "1000:1000"
     ports:
       - "8000:8000"
     volumes:
-      - uploads_data:/app/orion_africa_images/uploads
-      - temp_data:/app/temp
-      - db_data:/app/data
+      - ./uploads:/app/orion_africa_images/uploads:rw
+      - ./temp:/app/temp:rw
+      - ./data:/app/data:rw
     environment:
       - REDIS_URL=redis://redis:6379
-      - ENVIRONMENT=development
+      - ENVIRONMENT=production
       - LOG_LEVEL=INFO
+      - DATABASE_PATH=/app/data/orion_credit_scoring.db
+      - PYTHONUNBUFFERED=1
     depends_on:
       redis:
         condition: service_healthy
+      db-init:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
       interval: 30s
@@ -42,21 +47,45 @@ services:
   # Celery Worker for background processing
   worker:
     build: .
+    user: "1000:1000"
     command: celery -A orion_africa_images.celery_app worker --loglevel=info --concurrency=2
     volumes:
-      - uploads_data:/app/orion_africa_images/uploads
-      - temp_data:/app/temp
-      - db_data:/app/data
+      - ./uploads:/app/orion_africa_images/uploads:rw
+      - ./temp:/app/temp:rw
+      - ./data:/app/data:rw
     environment:
       - REDIS_URL=redis://redis:6379
-      - ENVIRONMENT=development
+      - ENVIRONMENT=production
       - LOG_LEVEL=INFO
+      - DATABASE_PATH=/app/data/orion_credit_scoring.db
+      - PYTHONUNBUFFERED=1
     depends_on:
       redis:
         condition: service_healthy
+      db-init:
+        condition: service_completed_successfully
     restart: unless-stopped
     deploy:
       replicas: 1
+
+  # Database initialization service
+  db-init:
+    build: .
+    user: "root"
+    command: |
+      sh -c "
+        echo 'Initializing database permissions...' &&
+        mkdir -p /app/data /app/temp /app/orion_africa_images/uploads &&
+        chown -R 1000:1000 /app/data /app/temp /app/orion_africa_images/uploads &&
+        chmod -R 755 /app/data /app/temp /app/orion_africa_images/uploads &&
+        touch /app/data/.permissions_initialized &&
+        echo 'Database permissions initialized successfully'
+      "
+    volumes:
+      - ./data:/app/data
+      - ./temp:/app/temp
+      - ./uploads:/app/orion_africa_images/uploads
+    restart: "no"
 
   # Celery Flower - Optional monitoring tool
   flower:
@@ -75,9 +104,6 @@ services:
 
 volumes:
   redis_data:
-  uploads_data:
-  temp_data:
-  db_data:
 
 networks:
   default:
