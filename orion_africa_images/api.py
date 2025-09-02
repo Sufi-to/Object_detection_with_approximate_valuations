@@ -6,8 +6,9 @@ import os
 import uuid
 import shutil
 import asyncio
+from datetime import datetime
 from contextlib import asynccontextmanager
-from typing import List
+from typing import List, Optional
 from fastapi import FastAPI, File, UploadFile, HTTPException, BackgroundTasks, Form
 from fastapi.responses import JSONResponse
 from celery import group, chain
@@ -16,6 +17,7 @@ from orion_africa_images.image_processor import process_image
 from orion_africa_images.report_generator import generate_final_report
 from orion_africa_images.config import MAX_FILE_SIZE, ALLOWED_EXTENSIONS
 from orion_africa_images.database import db
+from orion_africa_images.log_utils import log_info, log_error, log_success
 from orion_africa_images.models import (
     CreateBatchResponse, 
     BatchStatusResponse, 
@@ -26,7 +28,7 @@ from orion_africa_images.models import (
     CleanBatchResponse,
     SimplifiedAnalysisResult,
     SimplifiedDetectedAsset,
-    SimplifiedCreditFeatures
+    SimpleBatchAnalysisResult
 )
 
 @asynccontextmanager
@@ -140,7 +142,8 @@ def save_uploaded_file(file: UploadFile, batch_id: str) -> str:
 @app.post("/analysis/create_batch", response_model=CreateBatchResponse)
 async def create_analysis_batch(
     user_id: str = Form(..., description="Unique identifier for the user"),
-    files: List[UploadFile] = File(...)
+    files: List[UploadFile] = File(...),
+    loan_id: str = Form(..., description="Required loan identifier")
 ):
     """
     Create a new image analysis batch for a specific user.
@@ -193,43 +196,93 @@ async def create_analysis_batch(
             except Exception as e:
                 print(f"🔍 EXIF check error for {file.filename}: {e}")
         
-        # Create Celery workflow
-        # Step 1: Create a group of image processing tasks (parallel execution)
+        # Process images synchronously
+        # Step 1: Process all images (parallel execution using Celery)
         image_processing_group = group(
             process_image.s(file_path) for file_path in file_paths
         )
         
-        # Step 2: Chain the group to the report generator with user_id (sequential execution)
-        workflow = chain(
-            image_processing_group,
-            generate_final_report.s(batch_id, user_id)
-        )
+        # Execute image processing synchronously
+        log_info(f"Starting synchronous processing for batch {batch_id}")
+        image_results = image_processing_group.apply()
         
-        # Execute the workflow
-        result = workflow.apply_async()
+        # Collect results from image processing
+        all_asset_records = []
+        for result in image_results:
+            try:
+                asset_records = result.get()  # This will block until result is ready
+                all_asset_records.append(asset_records)
+            except Exception as e:
+                log_error(f"Error processing image in batch {batch_id}: {e}")
+                all_asset_records.append([])  # Add empty list for failed processing
         
-        # Store batch information in database
-        db.create_batch(batch_id, user_id, len(files), file_names, result.id)
+        # Step 2: Generate final report synchronously
+        final_report_task = generate_final_report.s(all_asset_records, batch_id, user_id)
+        final_report_result = final_report_task.apply()
+        
+        # Get the final report
+        try:
+            analysis_result = final_report_result.get()
+            batch_status_value = "completed"
+            log_success(f"Batch {batch_id} completed successfully")
+            
+            # Create simplified analysis result for response (excluding processing logs)
+            simplified_result = SimpleBatchAnalysisResult(
+                batch_id=batch_id,
+                loan_id=loan_id,
+                analysis_timestamp=analysis_result.get("analysis_timestamp", datetime.now()),
+                total_images_processed=analysis_result.get("total_images_processed", len(files)),
+                total_assets_detected=analysis_result.get("total_assets_detected", 0),
+                credit_features=analysis_result.get("credit_features", {}),
+                detected_assets=analysis_result.get("raw_asset_data", []),
+                summary=analysis_result.get("summary", {})
+            )
+        except Exception as e:
+            log_error(f"Error generating final report for batch {batch_id}: {e}")
+            analysis_result = None
+            simplified_result = None
+            batch_status_value = "failed"
+        
+        # Store batch information in database with final status
+        db.create_batch(batch_id, user_id, len(files), file_names, None, loan_id)
+        
+        # Update batch status after processing
+        if batch_status_value == "completed":
+            status_updated = db.update_batch_status(batch_id, "completed", None)
+            log_info(f"Batch status update result: {status_updated}")
+        elif batch_status_value == "failed":
+            status_updated = db.update_batch_status(batch_id, "failed", "Processing failed")
+            log_info(f"Batch status update result: {status_updated}")
+        
+        # Store the analysis result in database if successful
+        if analysis_result and batch_status_value == "completed":
+            log_info(f"Saving analysis result for batch {batch_id} with loan_id {loan_id}")
+            result_saved = db.save_analysis_result(batch_id, user_id, analysis_result, loan_id)
+            log_info(f"Analysis result save result: {result_saved}")
         
         # Store batch information in memory for quick access
         batch_status[batch_id] = {
             "batch_id": batch_id,
             "user_id": user_id,
-            "status": "processing",
+            "status": batch_status_value,
             "total_files": len(files),
             "file_names": file_names,
-            "task_id": result.id,
-            "created_at": "2025-01-24T00:00:00Z"  # In production, use actual timestamp
+            "task_id": None,  # No async task since we processed synchronously
+            "created_at": "2025-01-24T00:00:00Z",  # In production, use actual timestamp
+            "analysis_result": analysis_result,
+            "loan_id": loan_id
         }
         
         return CreateBatchResponse(
-            message="Batch created successfully and processing started",
+            message="Batch processed successfully" if batch_status_value == "completed" else "Batch processing failed",
             batch_id=batch_id,
             user_id=user_id,
-            status="processing",
+            status=batch_status_value,
             total_files=len(files),
-            estimated_completion_time="2-5 minutes",
-            status_check_url=f"/analysis/batch/{batch_id}/status"
+            estimated_completion_time="Completed",
+            status_check_url=f"/analysis/batch/{batch_id}/status",
+            loan_id=loan_id,
+            analysis_result=simplified_result
         )
     
     except Exception as e:
@@ -247,126 +300,57 @@ async def create_analysis_batch(
 async def get_batch_status(batch_id: str):
     """Get the status of a batch analysis."""
     try:
-        if batch_id not in batch_status:
+        # Check in-memory batch status first
+        if batch_id in batch_status:
+            batch_info = batch_status[batch_id]
+            return BatchStatusResponse(
+                batch_id=batch_id,
+                user_id=batch_info["user_id"],
+                status=batch_info["status"],
+                total_files=batch_info["total_files"],
+                completed_files=batch_info["total_files"] if batch_info["status"] == "completed" else 0,
+                progress_percentage=100.0 if batch_info["status"] == "completed" else 0.0,
+                estimated_completion_time="Completed" if batch_info["status"] == "completed" else "N/A",
+                loan_id=batch_info.get("loan_id", "")
+            )
+        
+        # If not in memory, check database
+        try:
+            batch_data = db.get_batch_details(batch_id)
+            if batch_data:
+                return BatchStatusResponse(
+                    batch_id=batch_id,
+                    user_id=batch_data["user_id"],
+                    status=batch_data["status"],
+                    total_files=batch_data["total_files"],
+                    completed_files=batch_data["total_files"] if batch_data["status"] == "completed" else 0,
+                    progress_percentage=100.0 if batch_data["status"] == "completed" else 0.0,
+                    estimated_completion_time="Completed" if batch_data["status"] == "completed" else "N/A",
+                    loan_id=batch_data.get("loan_id", "")
+                )
+            else:
+                raise HTTPException(status_code=404, detail="Batch not found")
+        except Exception as db_error:
+            log_error(f"Database error retrieving batch {batch_id}: {db_error}")
             raise HTTPException(status_code=404, detail="Batch not found")
-        
-        batch_info = batch_status[batch_id]
-        task_id = batch_info["task_id"]
-        
-        # Get task result with error handling
-        try:
-            result = celery_app.AsyncResult(task_id)
-        except Exception as e:
-            print(f"Error getting AsyncResult: {e}")
-            return {
-                "batch_id": batch_id,
-                "status": "error",
-                "error": f"Unable to retrieve task status: {str(e)}"
-            }
-        
-        # Check if task is ready with error handling
-        try:
-            is_ready = result.ready()
-        except Exception as e:
-            print(f"Error checking if result is ready: {e}")
-            return {
-                "batch_id": batch_id,
-                "status": "error",
-                "error": f"Unable to check task status: {str(e)}"
-            }
-        
-        if is_ready:
-            # Check if task was successful with error handling
-            try:
-                is_successful = result.successful()
-            except Exception as e:
-                print(f"Error checking if result is successful: {e}")
-                return {
-                    "batch_id": batch_id,
-                    "status": "error",
-                    "error": f"Unable to determine task success: {str(e)}"
-                }
             
-            try:
-                if is_successful:
-                    # Task completed successfully
-                    final_report = result.result
-                    batch_status[batch_id]["status"] = "completed"
-                    batch_status[batch_id]["result"] = final_report
-                    
-                    return {
-                        "batch_id": batch_id,
-                        "status": "completed",
-                        "progress": 100,
-                        "result": final_report
-                    }
-                else:
-                    # Task failed - get exception info carefully
-                    error_msg = "Task failed"
-                    try:
-                        # Check if result.result is accessible
-                        if hasattr(result, 'result') and result.result is not None:
-                            error_msg = str(result.result)
-                        elif hasattr(result, 'traceback') and result.traceback:
-                            error_msg = f"Task failed with traceback: {result.traceback}"
-                        else:
-                            error_msg = f"Task failed with state: {result.state}"
-                    except Exception as exc_e:
-                        error_msg = f"Task failed (error accessing result): {str(exc_e)}"
-                    
-                    batch_status[batch_id]["status"] = "failed"
-                    batch_status[batch_id]["error"] = error_msg
-                    
-                    return {
-                        "batch_id": batch_id,
-                        "status": "failed",
-                        "error": error_msg
-                    }
-            except Exception as e:
-                print(f"Error processing task result: {e}")
-                return {
-                    "batch_id": batch_id,
-                    "status": "error",
-                    "error": f"Error processing result: {str(e)}"
-                }
-        else:
-            # Task still in progress
-            try:
-                progress_info = result.info if result.info else {}
-            except Exception as e:
-                print(f"Error getting task info: {e}")
-                progress_info = {}
-        
-        return {
-            "batch_id": batch_id,
-            "status": "processing",
-            "progress": progress_info.get("progress", 0),
-            "current_step": progress_info.get("status", "Starting..."),
-            "total_files": batch_info["total_files"]
-        }
     except Exception as e:
-        print(f"Error in get_batch_status: {e}")
-        return {
-            "batch_id": batch_id,
-            "status": "error",
-            "error": f"Unexpected error: {str(e)}"
-        }
+        log_error(f"Error in get_batch_status: {e}")
+        raise HTTPException(status_code=500, detail=f"Error retrieving batch status: {str(e)}")
 
 @app.get("/analysis/batch/{batch_id}/result")
 async def get_batch_result(batch_id: str):
     """Get the final result of a completed batch analysis."""
-    if batch_id not in batch_status:
+    # Always check database first for clean, consistent data
+    try:
+        analysis_result = db.get_analysis_result(batch_id)
+        if analysis_result:
+            return analysis_result
+        else:
+            raise HTTPException(status_code=404, detail="Batch result not found")
+    except Exception as e:
+        log_error(f"Error retrieving batch result for {batch_id}: {e}")
         raise HTTPException(status_code=404, detail="Batch not found")
-    
-    batch_info = batch_status[batch_id]
-    
-    if batch_info["status"] != "completed":
-        raise HTTPException(
-            status_code=400, 
-            detail=f"Batch is not completed yet. Current status: {batch_info['status']}"
-        )
-    
-    return batch_info.get("result", {})
 
 @app.delete("/analysis/batch/{batch_id}")
 async def delete_batch(batch_id: str):
@@ -472,12 +456,40 @@ async def get_clean_batch_result(batch_id: str, user_id: str = None):
             "user_id": batch_details["user_id"],
             "status": batch_details["status"],
             "total_files": batch_details["total_files"],
-            "completed_at": batch_details.get("completed_at")
+            "completed_at": batch_details.get("completed_at"),
+            "loan_id": batch_details.get("loan_id", ""),
+            "location_stability_score": 0.0,
+            "primary_device_model": None,
+            "primary_device_tier_score": 0,
+            "unique_devices_count": 0,
+            "asset_to_device_ratio": 0.0,
+            "image_span_days": 0,
+            "images_per_day": 0.0,
+            "has_recent_images": False,
+            "asset_concentration_score": 0.0,
+            "average_detection_confidence": 0.0
         }
         
-        # If analysis result exists, create simplified version
+        # If analysis result exists, create simplified version and populate fields
         if batch_details.get('analysis_result'):
             result = batch_details['analysis_result']
+            
+            # Get core data from analysis result
+            credit_features = result.get('credit_features', {})
+            
+            # Update response with actual values from analysis
+            clean_response.update({
+                "location_stability_score": credit_features.get("location_stability_score", 0.0),
+                "primary_device_model": credit_features.get("primary_device_model"),
+                "primary_device_tier_score": credit_features.get("primary_device_tier_score", 0),
+                "unique_devices_count": credit_features.get("unique_devices_count", 0),
+                "asset_to_device_ratio": credit_features.get("asset_to_device_ratio", 0.0),
+                "image_span_days": credit_features.get("image_span_days", 0),
+                "images_per_day": credit_features.get("images_per_day", 0.0),
+                "has_recent_images": credit_features.get("has_recent_images", False),
+                "asset_concentration_score": credit_features.get("asset_concentration_score", 0.0),
+                "average_detection_confidence": credit_features.get("average_detection_confidence", 0.0)
+            })
             
             # Create simplified detected assets (remove redundant fields)
             simplified_assets = []
@@ -493,9 +505,8 @@ async def get_clean_batch_result(batch_id: str, user_id: str = None):
                         "timestamp": asset.get("timestamp")
                     })
             
-            # Get core data without duplication
+            # Get processing summary
             processing_summary = result.get('processing_summary', {})
-            credit_features = result.get('credit_features', {})
             
             # Create simplified credit features (only key fields)
             simplified_credit_features = {
@@ -511,8 +522,10 @@ async def get_clean_batch_result(batch_id: str, user_id: str = None):
                 "exif_verification_rate": result.get("exif_verification_rate", "0.0%"),
                 "credit_features": simplified_credit_features,
                 "detected_assets": simplified_assets,
-                "asset_categories_found": processing_summary.get("asset_categories_found", []),
-                "devices_detected": processing_summary.get("devices_detected", [])
+                "unique_asset_types": len(set(asset.get("asset_type") for asset in simplified_assets)),
+                "asset_categories_found": list(credit_features.get("asset_categories", {}).keys()),
+                "has_location_data": any(asset.get("gps_coordinates") for asset in simplified_assets),
+                "devices_detected": [credit_features.get("primary_device_model")] if credit_features.get("primary_device_model") else []
             }
         
         return clean_response

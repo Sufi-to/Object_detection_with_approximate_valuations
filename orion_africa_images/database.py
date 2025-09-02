@@ -38,6 +38,7 @@ class DatabaseManager:
                 CREATE TABLE IF NOT EXISTS batches (
                     batch_id TEXT PRIMARY KEY,
                     user_id TEXT NOT NULL,
+                    loan_id TEXT NOT NULL,
                     status TEXT NOT NULL DEFAULT 'processing',
                     total_files INTEGER NOT NULL,
                     file_names TEXT,  -- JSON string of file names
@@ -55,6 +56,7 @@ class DatabaseManager:
                     result_id INTEGER PRIMARY KEY AUTOINCREMENT,
                     batch_id TEXT NOT NULL,
                     user_id TEXT NOT NULL,
+                    loan_id TEXT NOT NULL,
                     analysis_timestamp TIMESTAMP,
                     images_with_exif INTEGER,
                     images_without_exif INTEGER,
@@ -141,15 +143,15 @@ class DatabaseManager:
             conn.commit()
     
     def create_batch(self, batch_id: str, user_id: str, total_files: int, 
-                    file_names: List[str], task_id: str) -> bool:
+                    file_names: List[str], task_id: str, loan_id: str = None) -> bool:
         """Create a new batch record."""
         with self.get_connection() as conn:
             cursor = conn.cursor()
             try:
                 cursor.execute("""
-                    INSERT INTO batches (batch_id, user_id, total_files, file_names, task_id)
-                    VALUES (?, ?, ?, ?, ?)
-                """, (batch_id, user_id, total_files, json.dumps(file_names), task_id))
+                    INSERT INTO batches (batch_id, user_id, loan_id, total_files, file_names, task_id)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                """, (batch_id, user_id, loan_id, total_files, json.dumps(file_names), task_id))
                 conn.commit()
                 return True
             except Exception:
@@ -177,7 +179,7 @@ class DatabaseManager:
             except Exception:
                 return False
     
-    def save_analysis_result(self, batch_id: str, user_id: str, final_report: Dict[str, Any]) -> Optional[int]:
+    def save_analysis_result(self, batch_id: str, user_id: str, final_report: Dict[str, Any], loan_id: str = None) -> Optional[int]:
         """Save the complete analysis result."""
         with self.get_connection() as conn:
             cursor = conn.cursor()
@@ -187,14 +189,15 @@ class DatabaseManager:
                 
                 cursor.execute("""
                     INSERT INTO analysis_results (
-                        batch_id, user_id, analysis_timestamp, images_with_exif,
+                        batch_id, user_id, loan_id, analysis_timestamp, images_with_exif,
                         images_without_exif, total_assets_detected, total_asset_value,
                         asset_diversity_score, location_stability_score, primary_device_model,
                         device_tier_score, exif_verification_rate, credit_features, processing_summary
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, (
                     batch_id,
                     user_id,
+                    loan_id,
                     final_report.get('analysis_timestamp'),
                     final_report.get('images_with_exif_data', 0),
                     final_report.get('images_without_exif_data', 0),
@@ -355,6 +358,80 @@ class DatabaseManager:
                 'total_assets': asset_stats.get('total_assets', 0),
                 'total_estimated_value': asset_stats.get('total_value', 0) or 0
             }
+    
+    def get_analysis_result(self, batch_id: str) -> dict:
+        """Get clean analysis result for a batch without processing logs."""
+        try:
+            with self.get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute("""
+                    SELECT ar.*, b.user_id, b.status 
+                    FROM analysis_results ar
+                    JOIN batches b ON ar.batch_id = b.batch_id
+                    WHERE ar.batch_id = ?
+                """, (batch_id,))
+                
+                result_row = cursor.fetchone()
+                if not result_row:
+                    return None
+                    
+                result = dict(result_row)
+                
+                # Get detected assets from separate table
+                cursor.execute("""
+                    SELECT asset_type, asset_category, estimated_value, condition_score,
+                           detection_confidence, device_model, timestamp, 
+                           gps_latitude, gps_longitude, image_source
+                    FROM detected_assets 
+                    WHERE batch_id = ?
+                """, (batch_id,))
+                
+                detected_assets = []
+                for asset_row in cursor.fetchall():
+                    asset = dict(asset_row)
+                    # Format GPS coordinates if they exist
+                    if asset['gps_latitude'] and asset['gps_longitude']:
+                        asset['gps_coordinates'] = f"{asset['gps_latitude']},{asset['gps_longitude']}"
+                    else:
+                        asset['gps_coordinates'] = None
+                    
+                    # Remove individual lat/lng fields
+                    del asset['gps_latitude']
+                    del asset['gps_longitude']
+                    
+                    detected_assets.append(asset)
+                
+                # Parse JSON fields
+                credit_features = {}
+                if result['credit_features']:
+                    credit_features = json.loads(result['credit_features'])
+                
+                processing_summary = {}
+                if result['processing_summary']:
+                    processing_summary = json.loads(result['processing_summary'])
+                
+                # Create clean result without processing logs
+                clean_result = {
+                    'batch_id': result['batch_id'],
+                    'loan_id': result['loan_id'],
+                    'analysis_timestamp': result['analysis_timestamp'],
+                    'total_images_processed': (result.get('images_with_exif', 0) or 0) + (result.get('images_without_exif', 0) or 0),
+                    'total_assets_detected': result['total_assets_detected'],
+                    'credit_features': credit_features,
+                    'detected_assets': detected_assets,
+                    'summary': {
+                        'total_estimated_value': result['total_asset_value'],
+                        'exif_verification_rate': result['exif_verification_rate'],
+                        'location_stability_score': result['location_stability_score'],
+                        'primary_device_model': result['primary_device_model'],
+                        'device_tier_score': result['device_tier_score']
+                    }
+                }
+                
+                return clean_result
+        except Exception as e:
+            print(f"Error in get_analysis_result: {e}")
+            return None
 
 # Global database instance
 db = DatabaseManager()

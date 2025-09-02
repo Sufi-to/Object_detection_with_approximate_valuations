@@ -10,17 +10,15 @@ class CreateBatchRequest(BaseModel):
     user_id: str = Field(..., description="Unique identifier for the user")
 
 class BatchStatusResponse(BaseModel):
-    """Response model for batch status."""
+    """Response model for batch status updates."""
     batch_id: str
     user_id: str
     status: str
-    progress: Optional[int] = None
-    current_step: Optional[str] = None
     total_files: int
-    file_names: List[str]
-    created_at: datetime
-    completed_at: Optional[datetime] = None
-    error_message: Optional[str] = None
+    completed_files: int
+    progress_percentage: float
+    estimated_completion_time: str
+    loan_id: str
 
 class DetectedAsset(BaseModel):
     """Model for a detected asset."""
@@ -59,7 +57,16 @@ class CreditFeatures(BaseModel):
     asset_concentration_score: float
     average_detection_confidence: float
 
-class SimplifiedCreditFeatures(BaseModel):
+class SimpleBatchAnalysisResult(BaseModel):
+    """Simplified analysis result for create_batch response - focuses only on key results."""
+    batch_id: str
+    loan_id: str
+    analysis_timestamp: datetime
+    total_images_processed: int
+    total_assets_detected: int
+    credit_features: Dict[str, Any]
+    detected_assets: List[Dict[str, Any]]
+    summary: Dict[str, Any]
     """Simplified model for credit scoring features."""
     total_asset_value: float = 0.0
     asset_categories: Dict[str, int] = {}
@@ -84,7 +91,7 @@ class SimplifiedAnalysisResult(BaseModel):
     """Simplified analysis result without redundant processing data."""
     total_assets_detected: int
     exif_verification_rate: str
-    credit_features: SimplifiedCreditFeatures
+    credit_features: Dict[str, Any]
     detected_assets: List[SimplifiedDetectedAsset]
     unique_asset_types: int
     asset_categories_found: List[str]
@@ -102,6 +109,7 @@ class CleanBatchResponse(BaseModel):
     location_stability_score: float
     primary_device_model: Optional[str]
     primary_device_tier_score: int
+    loan_id: str
     unique_devices_count: int
     asset_to_device_ratio: float
     image_span_days: int
@@ -109,6 +117,17 @@ class CleanBatchResponse(BaseModel):
     has_recent_images: bool
     asset_concentration_score: float
     average_detection_confidence: float
+
+class SimpleBatchAnalysisResult(BaseModel):
+    """Simplified analysis result for create_batch response - focuses only on key results."""
+    batch_id: str
+    loan_id: str
+    analysis_timestamp: datetime
+    total_images_processed: int
+    total_assets_detected: int
+    credit_features: Dict[str, Any]
+    detected_assets: List[Dict[str, Any]]
+    summary: Dict[str, Any]
 
 class AnalysisResult(BaseModel):
     """Model for complete analysis result."""
@@ -135,6 +154,7 @@ class BatchDetailsResponse(BaseModel):
     completed_at: Optional[datetime] = None
     error_message: Optional[str] = None
     analysis_result: Optional[AnalysisResult] = None
+    loan_id: str
 
 class UserStatistics(BaseModel):
     """Model for user statistics."""
@@ -155,3 +175,5 @@ class CreateBatchResponse(BaseModel):
     total_files: int
     estimated_completion_time: str
     status_check_url: str
+    loan_id: str
+    analysis_result: Optional[SimpleBatchAnalysisResult] = None
