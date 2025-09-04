@@ -16,7 +16,7 @@ from orion_africa_images.celery_app import celery_app
 from orion_africa_images.image_processor import process_image
 from orion_africa_images.report_generator import generate_final_report
 from orion_africa_images.config import MAX_FILE_SIZE, ALLOWED_EXTENSIONS
-from orion_africa_images.database import db
+from orion_africa_images.database_postgres import db
 from orion_africa_images.log_utils import log_info, log_error, log_success
 from orion_africa_images.models import (
     CreateBatchResponse, 
@@ -244,7 +244,7 @@ async def create_analysis_batch(
             batch_status_value = "failed"
         
         # Store batch information in database with final status
-        db.create_batch(batch_id, user_id, len(files), file_names, None, loan_id)
+        db.create_batch(batch_id, user_id, loan_id, len(files), file_names, None)
         
         # Update batch status after processing
         if batch_status_value == "completed":

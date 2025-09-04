@@ -2,15 +2,16 @@
 Database models and configuration for the image analysis microservice.
 Stores user batches, analysis results, and detected assets.
 """
-import sqlite3
+import psycopg2
+import psycopg2.extras
 import json
 import os
 from datetime import datetime
 from typing import List, Dict, Any, Optional
 from contextlib import contextmanager
 
-# Database file path
-DATABASE_PATH = os.path.join("/app/data", "orion_credit_scoring.db")
+# Database connection URL
+DATABASE_URL = os.getenv("DATABASE_URL", "postgresql://orion_user:orion_secure_password_2025@localhost:5432/orion_credit_scoring")
 
 class DatabaseManager:
     """Manages database operations for the credit scoring system."""

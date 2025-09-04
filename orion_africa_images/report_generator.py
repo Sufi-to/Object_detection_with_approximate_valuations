@@ -11,7 +11,7 @@ from collections import defaultdict
 from orion_africa_images.celery_app import celery_app
 from orion_africa_images.config import get_phone_tier_score
 from orion_africa_images.log_utils import get_batch_logs, clear_batch_logs, log_info, log_success, log_error, log_warning
-from orion_africa_images.database import db
+from orion_africa_images.database_postgres import db
 
 @celery_app.task(bind=True)
 def generate_final_report(self, all_asset_records: List[List[Dict[str, Any]]], batch_id: str, user_id: str = None) -> Dict[str, Any]:
@@ -181,17 +181,18 @@ def generate_final_report(self, all_asset_records: List[List[Dict[str, Any]]], b
         log_success(f"Final report generated successfully - Total value: ${features['total_asset_value']}")
         
         # Save results to database if user_id is provided
-        if user_id:
-            try:
-                result_id = db.save_analysis_result(batch_id, user_id, final_report)
-                if result_id:
-                    log_info(f"Analysis result saved to database with ID: {result_id}")
-                    # Update batch status to completed
-                    db.update_batch_status(batch_id, 'completed')
-                else:
-                    log_info("Failed to save analysis result to database")
-            except Exception as e:
-                log_info(f"Error saving to database: {str(e)}")
+        # NOTE: Database saving is now handled by the API layer with proper loan_id
+        # if user_id:
+        #     try:
+        #         result_id = db.save_analysis_result(batch_id, user_id, final_report)
+        #         if result_id:
+        #             log_info(f"Analysis result saved to database with ID: {result_id}")
+        #             # Update batch status to completed
+        #             db.update_batch_status(batch_id, 'completed')
+        #         else:
+        #             log_info("Failed to save analysis result to database")
+        #     except Exception as e:
+        #         log_info(f"Error saving to database: {str(e)}")
         
         # Clear the logs for the next batch
         clear_batch_logs()
