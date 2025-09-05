@@ -16,6 +16,7 @@ celery_app = Celery(
     include=[
         "orion_africa_images.image_processor",
         "orion_africa_images.report_generator",
+        "orion_africa_images.external_api_client",
     ]
 )
 

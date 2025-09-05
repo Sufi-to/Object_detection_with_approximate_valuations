@@ -26,9 +26,7 @@ class DatabaseManager:
             with self.get_connection() as conn:
                 with conn.cursor() as cursor:
                     cursor.execute("SELECT 1")
-                    print("✅ PostgreSQL database connection successful")
         except Exception as e:
-            print(f"❌ PostgreSQL database connection failed: {e}")
             raise
     
     @contextmanager
@@ -60,7 +58,6 @@ class DatabaseManager:
                     conn.commit()
             return True
         except Exception as e:
-            print(f"Error creating user {user_id}: {e}")
             return False
     
     def update_user_activity(self, user_id: str):
@@ -74,7 +71,7 @@ class DatabaseManager:
                     )
                     conn.commit()
         except Exception as e:
-            print(f"Error updating user activity for {user_id}: {e}")
+            return False
     
     def create_batch(self, batch_id: str, user_id: str, loan_id: str, total_files: int, file_names: List[str], task_id: str = None) -> bool:
         """Create a new analysis batch."""
@@ -91,7 +88,6 @@ class DatabaseManager:
                     conn.commit()
             return True
         except Exception as e:
-            print(f"Error creating batch {batch_id}: {e}")
             return False
     
     def update_batch_status(self, batch_id: str, status: str, error_message: str = None) -> bool:
@@ -114,7 +110,6 @@ class DatabaseManager:
                     conn.commit()
                     return cursor.rowcount > 0
         except Exception as e:
-            print(f"Error updating batch status for {batch_id}: {e}")
             return False
     
     def get_batch_status(self, batch_id: str) -> Optional[Dict[str, Any]]:
@@ -138,14 +133,10 @@ class DatabaseManager:
                         return batch
                     return None
         except Exception as e:
-            print(f"Error getting batch status for {batch_id}: {e}")
             return None
     
     def save_analysis_result(self, batch_id: str, user_id: str, final_report: Dict[str, Any], loan_id: str = None) -> Optional[int]:
         """Save the analysis result to PostgreSQL database with all detected assets"""
-        print(f"SAVE DEBUG: Starting save_analysis_result for batch {batch_id}")
-        print(f"SAVE DEBUG: loan_id = {loan_id}")
-        print(f"SAVE DEBUG: final_report keys = {list(final_report.keys())}")
         
         try:
             with self.get_connection() as conn:
@@ -180,17 +171,13 @@ class DatabaseManager:
                     ))
                     
                     result_id = cursor.fetchone()[0]
-                    print(f"SAVE DEBUG: Main analysis result inserted with result_id {result_id}")
                     
                     # Insert detected assets
-                    print(f"SAVE DEBUG: About to insert assets for result_id {result_id}")
                     # The final_report uses 'raw_asset_data' field, not 'detected_assets'
                     try:
                         detected_assets = final_report.get('raw_asset_data', [])
-                        print(f"ASSET DEBUG: Found {len(detected_assets)} assets to insert")
                         
                         for i, asset in enumerate(detected_assets):
-                            print(f"ASSET DEBUG: Processing asset {i+1}: {asset.get('asset_type')}")
                             # Parse GPS coordinates if they exist
                             gps_lat, gps_lng = None, None
                             gps_coords = asset.get('gps_coordinates')
@@ -222,11 +209,8 @@ class DatabaseManager:
                                 gps_lng,
                                 asset.get('image_source')
                             ))
-                            print(f"ASSET DEBUG: Successfully inserted asset {i+1}")
                         
-                        print(f"ASSET DEBUG: Completed inserting all {len(detected_assets)} assets")
                     except Exception as e:
-                        print(f"ASSET DEBUG: Error in asset insertion: {e}")
                         import traceback
                         traceback.print_exc()
                     

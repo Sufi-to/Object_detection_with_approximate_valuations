@@ -9,12 +9,14 @@ import asyncio
 from datetime import datetime
 from contextlib import asynccontextmanager
 from typing import List, Optional
-from fastapi import FastAPI, File, UploadFile, HTTPException, BackgroundTasks, Form
+from fastapi import FastAPI, File, UploadFile, HTTPException, Form
 from fastapi.responses import JSONResponse
+from fastapi.middleware.cors import CORSMiddleware
 from celery import group, chain
 from orion_africa_images.celery_app import celery_app
 from orion_africa_images.image_processor import process_image
 from orion_africa_images.report_generator import generate_final_report
+from orion_africa_images.external_api_client import send_to_rule_based_api
 from orion_africa_images.config import MAX_FILE_SIZE, ALLOWED_EXTENSIONS
 from orion_africa_images.database_postgres import db
 from orion_africa_images.log_utils import log_info, log_error, log_success
@@ -57,6 +59,15 @@ app = FastAPI(
     description="Microservice for analyzing user images to extract credit scoring insights",
     version="1.0.0",
     lifespan=lifespan
+)
+
+# Add CORS middleware - must be added before any routes
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"], 
+    allow_credentials=False,  
+    allow_methods=["*"],
+    allow_headers=["*"],
 )
 
 # Store for tracking batch status (in production, use Redis or database)
@@ -113,7 +124,7 @@ def save_uploaded_file(file: UploadFile, batch_id: str) -> str:
     unique_filename = f"{uuid.uuid4()}{file_ext}"
     file_path = os.path.join(batch_dir, unique_filename)
     
-    # Save file - use read() to preserve EXIF data
+        # Save file - use read() to preserve EXIF data
     try:
         # Read the entire file content
         file_content = file.file.read()
@@ -127,23 +138,23 @@ def save_uploaded_file(file: UploadFile, batch_id: str) -> str:
         
     except Exception as e:
         # Fallback to original method if needed
-        print(f"Primary save method failed, using fallback: {e}")
         file.file.seek(0)  # Reset pointer
         with open(file_path, "wb") as buffer:
-            shutil.copyfileobj(file.file, buffer)
-    
-    # Check actual file size
+            shutil.copyfileobj(file.file, buffer)    # Check actual file size
     if os.path.getsize(file_path) > MAX_FILE_SIZE:
         os.remove(file_path)
         raise HTTPException(status_code=413, detail="File too large")
     
     return os.path.abspath(file_path)
 
+
+
 @app.post("/analysis/create_batch", response_model=CreateBatchResponse)
 async def create_analysis_batch(
     user_id: str = Form(..., description="Unique identifier for the user"),
     files: List[UploadFile] = File(...),
     loan_id: str = Form(..., description="Required loan identifier")
+    # background_tasks: BackgroundTasks
 ):
     """
     Create a new image analysis batch for a specific user.
@@ -183,18 +194,6 @@ async def create_analysis_batch(
             file_path = save_uploaded_file(file, batch_id)
             file_paths.append(file_path)
             file_names.append(file.filename)
-            
-            # Debug: Quick EXIF check after upload
-            try:
-                from PIL import Image
-                with Image.open(file_path) as img:
-                    exif_data = img.getexif()
-                    if exif_data:
-                        print(f"✅ EXIF preserved: {file.filename} has {len(exif_data)} EXIF tags after upload")
-                    else:
-                        print(f"⚠️ EXIF missing: {file.filename} has no EXIF data after upload")
-            except Exception as e:
-                print(f"🔍 EXIF check error for {file.filename}: {e}")
         
         # Process images synchronously
         # Step 1: Process all images (parallel execution using Celery)
@@ -203,7 +202,6 @@ async def create_analysis_batch(
         )
         
         # Execute image processing synchronously
-        log_info(f"Starting synchronous processing for batch {batch_id}")
         image_results = image_processing_group.apply()
         
         # Collect results from image processing
@@ -248,32 +246,16 @@ async def create_analysis_batch(
         
         # Update batch status after processing
         if batch_status_value == "completed":
-            status_updated = db.update_batch_status(batch_id, "completed", None)
-            log_info(f"Batch status update result: {status_updated}")
+            db.update_batch_status(batch_id, "completed", None)
         elif batch_status_value == "failed":
-            status_updated = db.update_batch_status(batch_id, "failed", "Processing failed")
-            log_info(f"Batch status update result: {status_updated}")
+            db.update_batch_status(batch_id, "failed", "Processing failed")
         
         # Store the analysis result in database if successful
         if analysis_result and batch_status_value == "completed":
-            log_info(f"Saving analysis result for batch {batch_id} with loan_id {loan_id}")
-            result_saved = db.save_analysis_result(batch_id, user_id, analysis_result, loan_id)
-            log_info(f"Analysis result save result: {result_saved}")
+            db.save_analysis_result(batch_id, user_id, analysis_result, loan_id)
         
-        # Store batch information in memory for quick access
-        batch_status[batch_id] = {
-            "batch_id": batch_id,
-            "user_id": user_id,
-            "status": batch_status_value,
-            "total_files": len(files),
-            "file_names": file_names,
-            "task_id": None,  # No async task since we processed synchronously
-            "created_at": "2025-01-24T00:00:00Z",  # In production, use actual timestamp
-            "analysis_result": analysis_result,
-            "loan_id": loan_id
-        }
         
-        return CreateBatchResponse(
+        res =  CreateBatchResponse(
             message="Batch processed successfully" if batch_status_value == "completed" else "Batch processing failed",
             batch_id=batch_id,
             user_id=user_id,
@@ -284,6 +266,26 @@ async def create_analysis_batch(
             loan_id=loan_id,
             analysis_result=simplified_result
         )
+        
+        # Send data to external rule-based credit scoring API (non-blocking)
+        if batch_status_value == "completed" and simplified_result:
+            try:
+                # Convert response to dict for serialization
+                payload_for_external_api = res.dict()
+                
+                # Trigger async task to send data to external API
+                external_api_task = send_to_rule_based_api.delay(payload_for_external_api)
+                
+                # Add external API task info to response for tracking
+                if hasattr(res, 'dict'):
+                    res_dict = res.dict()
+                    res_dict['external_api_task_id'] = external_api_task.id
+                
+            except Exception as external_api_error:
+                # Don't fail the main request if external API call fails
+                log_error(f"Failed to trigger external API call for batch {batch_id}: {external_api_error}")
+
+        return res
     
     except Exception as e:
         # Clean up files if something went wrong
@@ -442,6 +444,18 @@ async def get_batch_details(batch_id: str, user_id: str = None):
         raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to retrieve batch details: {str(e)}")
+
+@app.get("/analysis/batch/{batch_id}/external_api_status")
+async def get_external_api_status(batch_id: str):
+    """Get the status of external API call for a batch."""
+    try:
+        # This would typically be stored in database, but for now we'll provide basic info
+        return {
+            "batch_id": batch_id,
+            "message": "External API calls are processed asynchronously. Check terminal logs for responses."
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to check external API status: {str(e)}")
 
 @app.get("/analysis/batch/{batch_id}/clean")
 async def get_clean_batch_result(batch_id: str, user_id: str = None):

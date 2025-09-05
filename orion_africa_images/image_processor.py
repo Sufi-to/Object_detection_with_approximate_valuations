@@ -21,7 +21,7 @@ from orion_africa_images.config import (
     YOLO_MODEL_PATH,
     CONFIDENCE_THRESHOLD
 )
-from orion_africa_images.log_utils import log_info, log_warning, log_error, log_success, log_debug
+from orion_africa_images.log_utils import log_info, log_warning, log_error, log_success
 
 def safe_log_value(value):
     """Safely convert a value to string for logging, avoiding binary data."""
@@ -112,7 +112,7 @@ def extract_gps_coordinates(gps_info: Dict) -> Optional[Tuple[float, float]]:
                 
             return (latitude, longitude)
     except Exception as e:
-        print(f"Error extracting GPS coordinates: {e}")
+        pass
     
     return None
 
@@ -126,8 +126,6 @@ def extract_metadata(image_path: str) -> Dict[str, Any]:
         "camera_model": None,
     }
     
-    log_debug(f"Extracting metadata from: {os.path.basename(image_path)}", image_path=image_path)
-    
     try:
         # Try with PIL first using getexif() (modern method)
         with Image.open(image_path) as img:
@@ -135,13 +133,6 @@ def extract_metadata(image_path: str) -> Dict[str, Any]:
             
             if exif_data:
                 log_info(f"Found {len(exif_data)} EXIF tags with PIL", image_path=image_path)
-                # Debug: Log first few tags to see what's available
-                tag_preview = []
-                for tag_id, value in list(exif_data.items())[:5]:
-                    tag_name = TAGS.get(tag_id, f"Unknown_{tag_id}")
-                    safe_value = safe_log_value(value)
-                    tag_preview.append(f"{tag_name}={safe_value}")
-                log_debug(f"Sample EXIF tags: {', '.join(tag_preview)}", image_path=image_path)
             else:
                 log_warning("No EXIF data found with PIL", image_path=image_path)
             
@@ -149,8 +140,6 @@ def extract_metadata(image_path: str) -> Dict[str, Any]:
                 # Extract basic info
                 for tag_id, value in exif_data.items():
                     tag = TAGS.get(tag_id, tag_id)
-                    
-                    log_debug(f"EXIF tag: {tag} = {value}", image_path=image_path)
                     
                     if tag == "Make":
                         metadata["camera_make"] = str(value).strip()
@@ -167,7 +156,6 @@ def extract_metadata(image_path: str) -> Dict[str, Any]:
                             metadata["timestamp"] = str(value)
                             log_warning(f"Raw timestamp format: {metadata['timestamp']} (parse error: {e})", image_path=image_path)
                     elif tag == "GPSInfo":
-                        log_debug(f"Found GPS data: {value}", image_path=image_path)
                         gps_coords = extract_gps_coordinates(value)
                         if gps_coords:
                             metadata["gps_coordinates"] = {
@@ -189,7 +177,6 @@ def extract_metadata(image_path: str) -> Dict[str, Any]:
                 
                 for tag, value in tags.items():
                     safe_value = safe_log_value(value)
-                    log_debug(f"exifread tag: {tag} = {safe_value}", image_path=image_path)
                     
                     # Look for camera/device model
                     if not metadata["device_model"]:
@@ -244,7 +231,6 @@ def detect_objects(image_path: str) -> List[Dict[str, Any]]:
         
         for result in results:
             boxes = result.boxes
-            log_debug(f"Result boxes: {boxes}", image_path=image_path)
             
             if boxes is not None:
                 log_info(f"Found {len(boxes)} objects", image_path=image_path)
@@ -336,24 +322,18 @@ def process_image(self, image_path: str) -> List[Dict[str, Any]]:
                     log_info(f"Resolved image path to: {image_path}", task_id=task_id, image_path=image_path)
                     break
         
-        # Debug: Check working directory and file existence
-        current_dir = os.getcwd()
-        file_exists = os.path.exists(image_path)
-        log_debug(f"Celery worker working directory: {current_dir}", task_id=task_id, image_path=image_path)
-        log_debug(f"Image file exists: {file_exists}", task_id=task_id, image_path=image_path)
-        log_debug(f"Final image path: {image_path}", task_id=task_id, image_path=image_path)
-        
-        if not file_exists:
+        # Check if file exists
+        if not os.path.exists(image_path):
             log_error(f"Image file not found at path: {image_path}", task_id=task_id, image_path=image_path)
-            log_error(f"Working directory: {current_dir}", task_id=task_id, image_path=image_path)
             raise FileNotFoundError(f"Image file not found: {image_path}")
         
         # Update task state
         try:
             self.update_state(state='PROGRESS', meta={'status': 'Extracting metadata'})
         except (ValueError, AttributeError):
+            pass
             # Handle test execution where task_id might be None
-            log_debug("Skipping update_state (test mode)", task_id=task_id, image_path=image_path)
+            pass
         
         # Extract metadata
         metadata = extract_metadata(image_path)
@@ -392,7 +372,7 @@ def process_image(self, image_path: str) -> List[Dict[str, Any]]:
         try:
             self.update_state(state='PROGRESS', meta={'status': 'Detecting objects'})
         except (ValueError, AttributeError):
-            log_debug("Skipping update_state (test mode)", task_id=task_id, image_path=image_path)
+            pass
         
         # Detect objects
         detected_objects = detect_objects(image_path)
@@ -405,7 +385,7 @@ def process_image(self, image_path: str) -> List[Dict[str, Any]]:
         try:
             self.update_state(state='PROGRESS', meta={'status': 'Counting assets'})
         except (ValueError, AttributeError):
-            log_debug("Skipping update_state (test mode)", task_id=task_id, image_path=image_path)
+            pass
         
         # Count assets
         asset_counts = count_assets(detected_objects)
@@ -415,7 +395,7 @@ def process_image(self, image_path: str) -> List[Dict[str, Any]]:
         try:
             self.update_state(state='PROGRESS', meta={'status': 'Structuring data'})
         except (ValueError, AttributeError):
-            log_debug("Skipping update_state (test mode)", task_id=task_id, image_path=image_path)
+            pass
         
         # Create structured asset records (only if EXIF data exists)
         asset_records = []
@@ -459,5 +439,5 @@ def process_image(self, image_path: str) -> List[Dict[str, Any]]:
                 meta={'status': 'Failed', 'error': str(e)}
             )
         except (ValueError, AttributeError):
-            log_debug("Skipping update_state (test mode)", task_id=task_id, image_path=image_path)
+            pass
         raise e

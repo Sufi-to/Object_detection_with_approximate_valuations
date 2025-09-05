@@ -56,6 +56,10 @@ celery.pid
 *.pid
 *.sock
 
+# Data directories (mounted from host)
+data/
+backups/
+
 # Test files (if any remain)
 test_*.py
 *_test.py
